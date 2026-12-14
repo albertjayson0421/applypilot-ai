@@ -1,0 +1,9 @@
+// Conservative local memory: only explicitly confirmed, stable facts are reusable.
+const factKey=q=>String(q).toLowerCase().trim().replace(/[?*:.]+$/g,'').trim();
+const stableFacts=new Set(['authorized work locations','annual salary expectation usd','first name','last name','full name','email','email address','phone','phone number','linkedin','linkedin url','github','github url','portfolio','portfolio url','date of birth','highest level of education','highest degree','degree','field of study']);
+function reusableFact(f){return !f.manual&&!f.options.length&&stableFacts.has(factKey(f.question))&&['text','email','tel','url','textarea'].includes(f.type);}
+function memoryValue(f,m){const v=m.facts?.[factKey(f.question)];return reusableFact(f)&&typeof v==='string'&&(!f.maxLength||v.length<=f.maxLength)?v:'';}
+function relevantKnowledge(m,jd,q){const words=new Set((q+' '+jd).toLowerCase().match(/[a-z0-9+#.]{3,}/g)||[]);return (m.knowledge||[]).filter(x=>typeof x==='string').map((x,i)=>({x,i,score:(x.toLowerCase().match(/[a-z0-9+#.]{3,}/g)||[]).filter(w=>words.has(w)).length})).sort((a,b)=>b.score-a.score||a.i-b.i).slice(0,12).map(x=>x.x).join('\n').slice(0,3500);}
+
+// Suggestions are local and never committed without confirmation.
+function learningCandidate(f,value,m){const v=String(value||'').trim();if(!v||v.length>500||f.manual)return null;const key=factKey(f.question);if(reusableFact(f))return m.facts[key]===v?null:{kind:'fact',key,value:v};const professional=/^(?:what (?:is|are) your (?:technical skills|programming languages|professional certifications)|(?:technical skills|programming languages|professional certifications|certifications|technical expertise))$/i;if(!f.options.length&&professional.test(key)&&['text','textarea'].includes(f.type)&&!m.knowledge.includes(f.question+': '+v))return {kind:'knowledge',key:f.question,value:v};return null;}

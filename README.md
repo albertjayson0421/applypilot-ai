@@ -1,0 +1,112 @@
+# ApplyPilot AI — MVP
+Load this folder using chrome://extensions → Developer mode → Load unpacked. Click the toolbar icon to open the side panel. In Settings configure an OpenAI-compatible chat completions endpoint, model, API key and data-sharing consent. Save. In Profile paste resume text or upload TXT/MD and enter verified personal details. Save. Scan a job posting, navigate to its application, scan form, generate answers, review and approve individually, then fill. Submit manually.
+
+No build step. Uses vanilla JS and Manifest V3. API keys are stored locally, not encrypted; use a restricted key and trusted browser profile. OpenAI-compatible providers only (including OpenRouter with its endpoint/model); native Anthropic/Gemini APIs not implemented. API calls cost money separately from ChatGPT. No live browser or API testing performed. Generic top-level DOM only; custom widgets, frames, shadow DOM, PDF/DOCX parsing, history, chat, undo, platform adapters and advanced analysis are not implemented. Rescan after dynamic page changes. Check every filled field. Do not use on sites that prohibit automation. Never submits forms. Manual consent and file fields. Use the included test page on a local HTTP server to try scanning. 
+
+Version 0.1.1: tab URL permission and live JD extraction fixes. If scanning is denied, click Grant site access and approve the current site.
+
+## v0.2.0
+Approve all/unapprove all, live counters, loading spinner, Midnight/Daylight themes. Auto approval and Generate & Fill only use exact matches from saved profile lines such as `Email: you@example.com`, `Full name: Your Name`, `Phone: ...`, `GitHub: ...`. AI answers still require review; sensitive fields and existing values are skipped. Save theme and auto approval in Settings. Replace files in the existing extension folder and reload to preserve local storage. Browser integration is not verified.
+
+## Clear All (v0.2.1)
+Use Clear All in Job context and confirm to reset the saved JD, detected fields, generated answers, approvals and counters. Profile, resume, API settings, theme and values already entered on the website are preserved. Rescan before starting a new application.
+
+## v0.2.5
+AI requests now run in the open side panel instead of the service worker. Keep it open. Two questions per batch, compact JD excerpts, 120-second timeout and one retry on transient errors. Retries may consume quota or incur charges on paid models. No automatic provider switching.
+
+### v0.2.8
+Stop cancels the current browser request and retry delay, skips remaining questions, and preserves drafts in the open panel. Generate again to resume. A provider may still process a request already received.
+
+### v0.2.9
+Native select matching and best-effort ARIA combobox selection after approval. Custom selections require visual verification.
+
+### v0.2.10
+Detects visible Yes/No screening button pairs with nearby question text. Clicks approved choices only; checks accessible selection state and reports unverified clicks. Unknown factual answers require confirmation.
+
+### v0.3.1
+Scan a manually filled form to display existing values for eligible stable personal facts. Click Remember verified fact and confirm the value. Existing fields remain protected from autofill. No automatic capture or JD-specific answer reuse. Rescan after editing website values.
+
+## v0.3.2 Smart learning
+Suggestions appear after editing a supported answer in the panel (leave the field to trigger), or scanning a website with existing eligible values. Save suggestion requires confirmation. Dismiss lasts for the panel session. Only allowlisted personal facts and narrowly defined professional questions qualify. No continuous website monitoring or AI extraction. Disable in Settings and save settings.
+
+### In-app Help (v0.3.10)
+Open the Help tab for setup, feature explanations, troubleshooting and privacy guidance.
+
+### Job URL Finder (0.3.13)
+Open the dedicated Job Finder tab, separate from Apply.
+Find related job description and application URLs from the active page using visible link labels, JobPosting metadata and supported ATS URL patterns (Ashby, Lever, Greenhouse, Workday). Inferred URLs are labeled and not network-verified. Open or copy results; no AI requests or new permissions. Generic detection also inspects button destinations, embedded frames, application forms, job text and referrer candidates on any accessible website. Dynamic buttons without exposed URLs may return no link. No buttons are clicked automatically.
+
+### Universal Job Finder 0.4.2
+Search is host-independent. Generic link attributes and multilingual labels are collected; AI may select relevant links by index. Both search modes investigate linked pages; description mode retains the current hostname restriction. JavaScript-only buttons without exposed destinations, private pages and unindexed jobs may remain undiscoverable.
+
+### v0.4.11 Help update
+Expanded in-app Job Finder help covering overrides, both search modes, deeper search, Stop, result filtering, ranking, Open/Copy URL, diagnostics, timing and limitations. No search engine changes.
+
+### v0.4.29
+Resume processing timeout no longer blocks unrelated fields. Busy indicators are scoped by resume-related context; individually busy fields are skipped. Non-file recovery remains available even if resume processing is unconfirmed. Verify attachment and website values before submitting.
+
+### v0.4.30
+Resume attachment verification checks retained file name and size or a visible matching filename in attachment context, independently of parsing status. Existing matching attachments are skipped. Unconfirmed attachments remain flagged.
+
+## v0.4.31
+Persistent sticky status dock with draft/fill counters, state colors and bounded scrollable diagnostics. AI and autofill logic unchanged.
+
+## v0.4.32
+- Resolve native radio question headings from shared containers. Group related checkboxes including unnamed options and hidden conditional inputs. Pronoun groups remain manual.
+
+## v0.4.33
+- Prefer visible ARIA checkbox wrappers over hidden backing inputs; resolve semantic group and option labels separately.
+- Support distinct names in explicit groups, required ARIA controls, and exclusive choices.
+- Reject detached checkbox nodes during verification.
+
+## v0.4.34
+Normalize dropdown placeholders in scanning, recovery and filling; retain real selections and count detected unanswered required fields after filling.
+
+## v0.4.37
+Floating side-panel scroll-to-top button appears after 240 pixels of scrolling; supports reduced motion and both themes. No AI or form logic changes.
+
+## v0.4.38
+Approve all reports a summary in the status bar: approved, skipped (no answer), needing individual approval, manual only, and already filled on the site. Approval rules unchanged.
+
+## v0.4.39
+File inputs ignore generic upload-widget text ("Choose files", "1 file selected", "No file chosen", "Browse", "Drag and drop") as their label and use the nearby field heading instead, so custom file pickers (e.g. Bootstrap custom-file) labelled "Resume" are recognized as the resume attachment. Cover letter, photo and other uploads stay manual.
+
+## v0.4.40
+Read-only date pickers (date/DOB/birth/calendar/datepicker/datetime in class, name, id, placeholder or aria-label) are now scanned and filled; other read-only fields are still skipped. Date of birth comes only from a Profile line such as `Date of birth: 1995-04-21` and is never sent to AI. Dates are converted to the field format (data-date-format or placeholder such as MM/DD/YYYY, default YYYY-MM-DD). Filling briefly lifts read-only, dispatches input/change/blur, restores it and verifies the value. Profile matching now tolerates labels ending in a colon (e.g. "Email:").
+
+## v0.4.41
+Embedded application forms (iframes, e.g. Greenhouse embeds on company career pages) are now scanned. A lightweight probe checks every frame; only frames with form controls are scanned and the one with the most fields is used for generating, filling, retries and resume recovery. If the form frame is on a site without access, use Grant embedded form access (one-time permission), then scan again, or Open embedded form in new tab. Forms on the main page behave as before. Job description scanning still reads the main page.
+
+## v0.4.42
+Custom dropdowns (e.g. react-select on Greenhouse) whose menus exist only while open are now opened briefly during scanning to read their options (ArrowDown, then mousedown/click; menus rendered elsewhere on the page are found too), then closed with Escape; nothing is selected. Answers must match a listed option. Search-as-you-type dropdowns with no listed options stay free text. Displayed selections are recognised as existing answers and used to verify filling.
+
+## v0.4.43
+Custom dropdown filling (e.g. Greenhouse react-select): menus are opened with ArrowDown or mousedown on the control (not only click), the full option list is checked before typing, and matching accepts exactly one candidate: exact text, then case/punctuation-insensitive ("Sr" -> "Sr."), then a unique option starting with the answer ("Philippines" -> "Philippines +63"). Search dropdowns retry with the first part of the answer and select only a single result containing its first and last parts (city and country). Existing displayed selections are preserved, failed attempts clear typed text and close the menu, and success is verified against the chosen option.
+
+## v0.4.44
+Custom dropdowns that open on key-up or mouse-up (e.g. Greenhouse) now open: scanning and filling send full keydown/keyup and pointer/mouse down-up-click sequences instead of single events, and close with Escape keydown/keyup. Comma-separated answers try each part against the option list ("Porac, Pampanga, Philippines" -> "Philippines"). Selections whose widget displays only part of the option (e.g. "+63" for "Philippines+63") are verified as filled. Verified on the live Greenhouse form in headless Chrome.
+
+## v0.4.45
+- Saved screening answers: Profile lines such as `Country: Philippines`, `Current location: ...`, `Seniority: Sr.`, `Employment type: Full-time`, `Source: LinkedIn`, `Notice period: 2 weeks`, `Hourly rate: 25 USD`, `Years of experience: 8`, `English level`, `Remote`, `Willing to relocate` answer matching questions locally without AI. A line with the exact question text (`What is your notice period?: 2 weeks`) also works. Dropdown answers must match exactly one option; otherwise the question goes to AI. Sensitive/manual fields are never answered this way. Exact matches can be auto-approved; adjusted matches need review.
+- Rate limits: when the provider is cooling down or returns HTTP 429, generation waits for the cooldown (countdown shown, max 90 s) and retries only failed questions once, with the same model. Stop cancels.
+
+## v0.4.46 — Development tests
+Automated tests live in the sibling folder `../ApplyPilot-tests` (outside the extension, so they are never packaged; no change to extension behavior). Requires Node.js. Set APPLYPILOT_DIR to test an extension folder elsewhere.
+
+```
+cd ../ApplyPilot-tests
+npm install        # once: jsdom and puppeteer-core
+npm test           # all tests/*.test.js (offline, about 15 s)
+npm test -- frames # only files whose name contains "frames"
+npm run test:live  # real Greenhouse form in local headless Chrome (network; never submits)
+```
+
+Coverage: Approve all summary, resume label detection, read-only date pickers, embedded form frames, custom dropdown scanning and filling (react-select), saved screening answers, generation with rate-limit auto-retry (full panel in jsdom with a fake AI endpoint), and static checks (syntax, manifest, displayed version, identical scanPage copies). Live test env vars: CHROME_PATH, FORM_URL, HOST_RESOLVER_RULES. Run `npm test` before each release.
+
+## v0.4.47
+Development tests moved out of the extension folder to `../ApplyPilot-tests`; the extension folder now contains only extension files (about 256 KB). No functional changes.
+
+## v0.4.48
+- Hidden file inputs (`aria-hidden`) inside visible upload widgets ("Choose a file / or drop it here") are detected; the nearby heading names them, so a Resume upload gets the saved resume attachment. Hidden templates stay ignored.
+- Honeypot (bot-trap) fields are never shown, sent to AI or filled: instruction-only labels ("Leave this empty", "Do not fill this field"), trap-like names (honeypot, hp_, bot-trap), or unreachable fields (tabindex -1) inside aria-hidden containers. Filling them can get an application discarded as spam.
+- Attachment verification also accepts the file name shown with its size (e.g. "resume.pdf 1 KB") when the website clears its file input after reading it.

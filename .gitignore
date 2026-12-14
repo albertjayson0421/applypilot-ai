@@ -1,0 +1,6 @@
+*.zip
+*.crx
+*.pem
+applypilot-report-*.json
+.DS_Store
+Thumbs.db
