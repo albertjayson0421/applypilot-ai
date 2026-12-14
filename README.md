@@ -132,3 +132,11 @@ Development tests moved out of the extension folder to `../ApplyPilot-tests`; th
 - More sensitive questions stay manual: ethnicity (Hispanic/Latino), sexual orientation, transgender/LGBT, marital status, pregnancy, medical conditions.
 - Upload fields labelled only "Drop files here", "2 files selected" or "(.pdf, .docx)" use the nearby question or heading. Video/audio recording widgets no longer appear as extra upload cards.
 - Hidden placeholder characters (zero-width spaces) and "-- Select --" first options are no longer read as existing answers.
+
+## v0.4.52
+- Job Finder is faster. A normal search used two AI requests before and between the web searches, plus one AI request for every 8 URLs found. It now runs about three web searches together and one AI request for the 12 strongest results. The AI job-reading request runs only when the page does not state the company (or for Search deeper).
+- Results appear as soon as the web searches finish, ranked from evidence; the AI check then refines the order.
+- Ranking no longer depends on the AI alone. Each URL is scored from: title words in the result title/URL, company match, employer site or application-system site (Greenhouse, Lever, Ashby, Workday…), job board copy (LinkedIn, Indeed… are always "listing" and rank lower), job-list pages, and closed postings (capped and marked "may be closed").
+- One web search is limited to application-system sites, where the original form usually lives. An "Apply" link found on the current page ranks high.
+- If the AI is unavailable, the evidence-based ranking is still shown. Rows not checked by AI say "not AI-checked".
+- Not live-tested with real API keys in this release: verified with mocked search/AI responses only.
