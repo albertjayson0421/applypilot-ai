@@ -122,3 +122,13 @@ Development tests moved out of the extension folder to `../ApplyPilot-tests`; th
 - Verification compares the selected dial code plus the digits in the box with your number, so a reformatted national number ("950 618 6342" with +63) counts as Filled instead of "Check validation". When the site shows the dial code separately, only the national number is kept in the box.
 - A saved phone without a country code is still typed, but if the site's picker shows a different code the card says "Check country code" and asks you to save Phone with your country code (e.g. `Phone: +63 912 345 6789`).
 - Labelled country questions (e.g. Greenhouse "Country") and phone fields without a picker are unchanged.
+
+## v0.4.51
+- Dropdown libraries: Select2, Chosen, Tom Select, Choices.js, MUI Select/Autocomplete and Ant Design Select are filled through their own menus, so the visible widget and the site's data both change. A hidden `<select>` behind such a widget is scanned once, with the widget's question and options.
+- Ant Design Select: options are read from the visible menu when the accessibility list holds only part of them, and the shown value is checked after picking.
+- Date pickers: flatpickr, Pikaday-style, react-datepicker and Ant Design DatePicker are recognised. Dates are chosen in the calendar when the field is read-only; dates in several formats ("2026-01-15", "15/01/2026", "January 15, 2026") are understood.
+- Location fields that clear themselves unless a suggestion is picked (e.g. Lever "Current location") now pick the single matching suggestion. If several match, the card says to choose on the site. Country names match ISO codes ("Philippines" = PH/PHL).
+- Short labels inside a labelled group get the group name, e.g. "Expected salary — Amount".
+- More sensitive questions stay manual: ethnicity (Hispanic/Latino), sexual orientation, transgender/LGBT, marital status, pregnancy, medical conditions.
+- Upload fields labelled only "Drop files here", "2 files selected" or "(.pdf, .docx)" use the nearby question or heading. Video/audio recording widgets no longer appear as extra upload cards.
+- Hidden placeholder characters (zero-width spaces) and "-- Select --" first options are no longer read as existing answers.
