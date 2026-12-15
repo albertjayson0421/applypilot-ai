@@ -236,3 +236,12 @@ Development tests moved out of the extension folder to `../ApplyPilot-tests`; th
 
 ## v0.4.77
 - Follow-up questions that a site adds while the form is being filled (for example Greenhouse shows "Please identify your race" after "Are you Hispanic/Latino? No") are picked up without a manual rescan. After each fill the panel checks the page again; new questions get their own cards and are drafted (saved answers first, AI only for the new questions). Generate & Fill all answers also approves and fills them, for up to three rounds. After Fill approved answers they are drafted and wait for your approval; the status names them.
+
+## v0.4.78
+- Cover letter file: Profile has a second saved attachment. It is attached to upload fields named Cover letter (not to combined resume/cover fields), with the same approval rules as the resume.
+- Uploads with a meaningless accessible name such as `aria-label="file-input"` (BambooHR) are named from the visible label next to them, so "Resume" is recognised and the saved resume is attached.
+- Dropdown buttons whose accessible name is "label + current value" ("State –Select–", "Country United States") are named by the label only, and are required when the hidden native select behind them is required.
+- Synthetic clicks now carry `detail: 1` like a real mouse click. BambooHR's dropdowns ignore clicks with `detail: 0`, so they never opened.
+- A value already shown in a custom dropdown can be replaced (edit the answer, tick Approve). A Country dropdown whose site default differs from the Profile country proposes the Profile country.
+- "Date available" style date fields are filled from the Profile availability / notice period ("Immediately" = today).
+- Checkbox lists whose inputs have numbered names (JazzHR `resumator-checkbox-123-1`, `-2`, …) are grouped under their question. Before, each option was its own card named "None" or "Others", and identical names in two lists gave "Field identity ambiguous; rescan".
