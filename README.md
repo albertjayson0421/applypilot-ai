@@ -200,3 +200,8 @@ Development tests moved out of the extension folder to `../ApplyPilot-tests`; th
 
 ## v0.4.67
 - Side panel redesign (style and button positions only; no behaviour changes): underline tab bar in a single row, the hero banner removed, buttons grouped in aligned rows (Scan form + Generate answers, Approve all + Unapprove all, Grant access + Scan JD, Clear JD + Clear All), "Generate & Fill all answers" as the main green action, "Report problem" moved to a quiet footer row, section headings as small caps labels, cleaner cards, focus rings, consistent spacing and a refreshed dark and light palette.
+
+## v0.4.68
+- New "04 · Submit" card on the Apply tab with a "Submit application" button. It finds the website's own final Submit / Apply button and clicks it only after you press the button and confirm in a dialog. The dialog names the site button and warns when fields on the site look empty or invalid, or when panel questions still need attention.
+- Nothing is clicked when: the form was not scanned, the site button is disabled (required fields or captcha pending), the page only has a Next / Continue step, or more than one possible submit button is found.
+- ApplyPilot still never submits on its own: scanning, generating and filling do not touch the submit button. After the click the panel reports what the site shows; it does not claim the application was received, so check the website's confirmation.
