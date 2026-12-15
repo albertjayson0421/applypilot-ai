@@ -230,3 +230,6 @@ Development tests moved out of the extension folder to `../ApplyPilot-tests`; th
 
 ## v0.4.75
 - The "Needs attention" badge on a card is removed once that card is filled successfully. Before, a card the AI could not answer kept the badge after you typed the answer yourself and filled it.
+
+## v0.4.76
+- Help tab updated for v0.4.65 to v0.4.75: one-click Generate & Fill, card badges, replacing values already on the website, the new "Submit — sending the application" section (block rules, Submit anyway, confirmation and automatic clearing), and troubleshooting entries for "Skipped existing value", "Rescan current page" and blocked or unconfirmed submits.
