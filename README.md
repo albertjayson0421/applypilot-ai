@@ -147,3 +147,7 @@ Development tests moved out of the extension folder to `../ApplyPilot-tests`; th
 
 ## v0.4.54
 - A question answered by a video or audio recorder (e.g. Recruitee "Why are you interested…?" with Record Video / Upload Video) now appears as one manual card named after the question, with the note "Video or audio answer: record or upload it on the site yourself". ApplyPilot never fills it and never attaches the resume to it.
+
+## v0.4.55
+- "Unable to locate field" after a resume upload (Greenhouse School / Degree): when the site redraws part of the form during filling, a dropdown whose option list was empty at scan time and loaded later is now matched again by its question and type. If two fields share the same question, nothing is guessed.
+- Native dropdown verification reads the selected option by index.
