@@ -224,3 +224,6 @@ Development tests moved out of the extension folder to `../ApplyPilot-tests`; th
 ## v0.4.73
 - Submit: a successful submission is no longer reported as "website still shows the form". Two causes: an older notice already on the page (Workable's "Autofill completed!") was read as a submit error, and the panel looked only once, 2.5 seconds after the click, while the site was still sending. Now only a message that appears after the click counts, and the panel keeps watching for the website's confirmation for about 20 seconds. When it appears, the status says "Submitted successfully" and the job data is cleared.
 - Scan: text inside an icon (`<svg><desc>`) is no longer used as a field name. Workable's Photo and Resume uploads were named "SVGs not supported by this browser.", which also made Submit report questions needing attention under that name.
+
+## v0.4.74
+- Submit is no longer blocked by an upload or resume-import card that was skipped because the site already has the file ("Skipped existing file"). That result is not a problem: the card is now treated as done, its note says a file is already attached, and it is not counted as needing attention.
