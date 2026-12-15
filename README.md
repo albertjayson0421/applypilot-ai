@@ -144,3 +144,6 @@ Development tests moved out of the extension folder to `../ApplyPilot-tests`; th
 ## v0.4.53
 - A phone box that the site pre-fills with only a dial code (e.g. Recruitee shows "+972" or "+31" from your location) is no longer treated as "Existing value preserved". The card is editable and filling replaces the default. A real number already in the box is still preserved.
 - When your saved phone has no country code and the site needs an international number, the card says "Check country code" and asks you to save Phone with your country code, instead of "Check validation".
+
+## v0.4.54
+- A question answered by a video or audio recorder (e.g. Recruitee "Why are you interested…?" with Record Video / Upload Video) now appears as one manual card named after the question, with the note "Video or audio answer: record or upload it on the site yourself". ApplyPilot never fills it and never attaches the resume to it.
