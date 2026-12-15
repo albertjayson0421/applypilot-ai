@@ -174,3 +174,7 @@ Development tests moved out of the extension folder to `../ApplyPilot-tests`; th
 - Long dropdowns (Greenhouse "Please indicate your nationality", "In which country do you currently work?"; 200–600 options) lost their option list at scan and appeared as a free-text card. The list is now kept, so the card is a dropdown. Lists over 200 options are not sent to the AI; its answer is mapped onto the list (exact, or a unique near match).
 - Multi-select dropdowns (react-select chips): a picked chip is now verified as "Filled" instead of "Selection clicked; verify", and an existing chip is detected at scan.
 - The sensitive-card note no longer says "Not AI-drafted" (dropdown cards can carry a suggestion); it now says the answer is not filled until you tick Approve for filling.
+
+## v0.4.61
+- New button under Approve all: "Approve N sensitive answers too". It appears when sensitive cards (consent, gender, nationality, ethnicity…) have an answer that is not approved, and approves them in one click. Approve all still skips them unless "Fill sensitive questions too" is on.
+- The Approve all status now says "N sensitive not approved yet" and points to the button instead of "need individual approval".
