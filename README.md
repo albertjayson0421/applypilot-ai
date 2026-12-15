@@ -160,3 +160,6 @@ Development tests moved out of the extension folder to `../ApplyPilot-tests`; th
 - A leading "*" required marker is removed from questions ("*First name" → "First name"); the field is still marked required.
 - Upload labels built from aria-labelledby drop generic button text ("Resume Choose file" → "Resume").
 - If the page reloads or navigates during filling and the result is lost, the panel shows a clear message instead of "Cannot read properties of null".
+
+## v0.4.58
+- Stop button now also works while filling ("Fill approved answers" and the fill step of "Generate & Fill"). It stops after the field being filled, leaves the remaining answers approved, and the status shows how many are left. Press "Fill approved answers" again to continue. Stop already worked for answer generation and Job Finder searches.
