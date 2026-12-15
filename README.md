@@ -151,3 +151,6 @@ Development tests moved out of the extension folder to `../ApplyPilot-tests`; th
 ## v0.4.55
 - "Unable to locate field" after a resume upload (Greenhouse School / Degree): when the site redraws part of the form during filling, a dropdown whose option list was empty at scan time and loaded later is now matched again by its question and type. If two fields share the same question, nothing is guessed.
 - Native dropdown verification reads the selected option by index.
+
+## v0.4.56
+- New setting: Settings → Preferences → "Fill sensitive questions too (gender, ethnicity, veteran, disability, consent, work authorization)". Off by default (unchanged behaviour: these cards stay manual). When on, sensitive cards get suggested answers, can be edited, are included in Approve all and are filled like other fields. Uploads and video answers stay manual. Nothing is submitted automatically; check these answers before you submit.
