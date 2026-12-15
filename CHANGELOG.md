@@ -327,3 +327,11 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - Multi-select lists (plain `<select multiple>` or behind a Select2-style widget, e.g. careers-page.com Languages / Nationalities) were not scanned at all. They are now shown as a tick list named by their label, with a filter box when the list is long, and filled by selecting the ticked options. A list the site is still loading is waited for (3 seconds at most).
 - The search box inside a select's own widget no longer stops the select from finding its label.
 - Tests: `masked-date.test.js`, `multi-select.test.js`; live check `live-workable.js` added to `npm run test:live`.
+
+### v0.4.91
+- New: tailored resume and cover letter (Profile → "Tailored resume and cover letter"). When it is on and a prompt file (.txt or .md) is uploaded, Generate makes one extra AI request per job description and builds a resume PDF and a cover letter PDF, which are attached to the resume and cover letter upload fields in place of the saved files. Each card has a View button.
+- The prompt file sets style and structure. Facts come only from the profile, the resume text and verified knowledge: skills, certifications, employers and schools that are not there are removed in code and listed on the card; a file containing a figure, job title or date that is not there is not approved automatically and waits for the user's tick.
+- Header details (name, email, phone, address, LinkedIn) are taken from the profile lines, not from the model.
+- Without a prompt file, job description or resume text, or when the request fails, the saved file is used and the card says why.
+- New file `tailor.js` (prompt, fact check, PDF writer with standard fonts). `ai()` accepts a longer timeout for this request (180 s).
+- Tests: `tailor.test.js`.

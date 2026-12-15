@@ -62,7 +62,80 @@ const isCoverField = (f) =>
   !f.media &&
   /cover[\s-]*letter|motivation(?:al)? letter|letter of (?:motivation|interest|intent)/i.test(f.question) &&
   !/\b(resumes?|résumés?|cvs?|curriculum vitae)\b/i.test(f.question);
-const attachmentFor = (f) => (isResumeField(f) ? resumeAttachment : isCoverField(f) ? coverAttachment : null);
+// Tailored files (tailor.js) are kept in memory for one job description and take the place of the saved files for that job.
+let tailorConfig = { on: false, prompt: null },
+  tailored = null;
+const tailoredFor = (f) =>
+  tailored && tailored.jd === $('jd').value ? (isResumeField(f) ? tailored.resume : isCoverField(f) ? tailored.cover : null) : null;
+const attachmentFor = (f) => tailoredFor(f) || (isResumeField(f) ? resumeAttachment : isCoverField(f) ? coverAttachment : null);
+function openAttachment(att) {
+  const bytes = Uint8Array.from(atob(att.base64), (c) => c.charCodeAt(0));
+  chrome.tabs.create({ url: URL.createObjectURL(new Blob([bytes], { type: att.type })) });
+}
+function showTailor(message = '', state = '') {
+  const el = $('tailorStatus'),
+    p = tailorConfig.prompt;
+  el.dataset.state = state || (p ? 'saved' : 'empty');
+  el.textContent = message || (p ? '✓ Prompt file saved' : 'No prompt file saved');
+  $('tailorDetails').textContent = p
+    ? p.name + ' · ' + Math.ceil(p.text.length / 1024) + ' KB · ' + (tailorConfig.on ? 'Tailoring is on' : 'Tailoring is off')
+    : '';
+}
+async function tailorFiles(profile, settings, signal, approve) {
+  const wanted = fields.map((f, i) => i).filter((i) => (isResumeField(fields[i]) || isCoverField(fields[i])) && !fields[i].existing);
+  if (!tailorConfig.on || !wanted.length || typeof buildTailored !== 'function') return;
+  const jd = $('jd').value;
+  const fallback = (text) =>
+    wanted.forEach((i) => {
+      if (answers[i]?.tailored) answers[i] = {};
+      const saved = isResumeField(fields[i]) ? resumeAttachment : coverAttachment;
+      answers[i] = {
+        ...(saved ? { value: saved.name, verified: true, approved: !!approve } : {}),
+        note: text + (saved ? ' The saved file is used.' : ''),
+      };
+    });
+  const missing = [
+    !tailorConfig.prompt && 'upload a prompt file in Profile',
+    jd.trim().length < 200 && 'add the job description',
+    !(profile.resume || '').trim() && 'add your resume text in Profile',
+  ].filter(Boolean);
+  if (missing.length) return fallback('Not tailored: ' + missing.join(', ') + '.');
+  if (tailored?.jd !== jd) {
+    status('Generating tailored resume and cover letter…');
+    try {
+      const knowledge = (memory.knowledge || []).filter((x) => typeof x === 'string');
+      const raw = await ai(tailorMessages(tailorConfig.prompt.text, profile, knowledge, jd), settings, signal, {
+        tokens: 8000,
+        timeout: 180000,
+      });
+      tailored = { jd, ...buildTailored(raw, profile, knowledge) };
+      logStatus('Tailored files built · removed ' + tailored.removed.length + ' · figures to check ' + tailored.figures.length);
+    } catch (e) {
+      signal.throwIfAborted();
+      tailored = null;
+      return fallback('Tailoring failed (' + String(e.message).slice(0, 120) + ').');
+    }
+  }
+  const doubts = [...tailored.check, ...(tailored.figures.length ? ['figures ' + tailored.figures.slice(0, 12).join(', ')] : [])];
+  for (const i of wanted) {
+    const att = tailoredFor(fields[i]);
+    if (!att) continue;
+    answers[i] = {
+      value: att.name,
+      note:
+        'Tailored for this job.' +
+        (tailored.removed.length
+          ? ' Left out because your profile does not show it: ' + tailored.removed.slice(0, 12).join('; ') + '.'
+          : '') +
+        (tailored.gaps.length ? ' The job asks for: ' + tailored.gaps.slice(0, 8).join('; ') + '.' : '') +
+        (doubts.length ? ' Not found in your profile, so view the file and tick Approve yourself: ' + doubts.join('; ') + '.' : ''),
+      verified: true,
+      approved: !!approve && !doubts.length,
+      hold: !!doubts.length,
+      tailored: true,
+    };
+  }
+}
 const isResumeField = (f) =>
   f.type === 'file' &&
   !f.media &&
@@ -71,7 +144,7 @@ const isResumeField = (f) =>
 function seedResume(auto = false) {
   fields.forEach((f, i) => {
     if ((isResumeField(f) || isCoverField(f)) && !f.existing && !answers[i]?.value) {
-      const att = attachmentFor(f);
+      const att = isResumeField(f) ? resumeAttachment : coverAttachment;
       answers[i] = att
         ? {
             value: att.name,
@@ -3777,11 +3850,13 @@ function render() {
         : f.type === 'file'
           ? f.media
             ? 'Video or audio answer: record or upload it on the site yourself. ApplyPilot does not fill it.'
-            : attachmentFor(f)
-              ? 'Saved ' + (isCoverField(f) ? 'cover letter' : 'resume') + ' attachment; approve to fill.'
-              : isCoverField(f)
-                ? 'Attach file manually or save a cover letter file in Profile.'
-                : 'Attach file manually or save a resume in Profile.'
+            : tailoredFor(f)
+              ? ''
+              : attachmentFor(f)
+                ? 'Saved ' + (isCoverField(f) ? 'cover letter' : 'resume') + ' attachment; approve to fill.'
+                : isCoverField(f)
+                  ? 'Attach file manually or save a cover letter file in Profile.'
+                  : 'Attach file manually or save a resume in Profile.'
           : confirmable(f)
             ? groupDraftable(f)
               ? 'Review suggested choices and individually approve.'
@@ -3798,6 +3873,13 @@ function render() {
         : a.note || '';
     if (f.manual && a.note) note.textContent += ' ' + a.note;
     box.append(note);
+    if (f.type === 'file' && tailoredFor(f) && a.tailored) {
+      const view = document.createElement('button');
+      view.className = 'secondary';
+      view.textContent = 'View tailored ' + (isCoverField(f) ? 'cover letter' : 'resume');
+      view.onclick = () => openAttachment(tailoredFor(f));
+      box.append(view);
+    }
     if (!f.existing && !f.manual) {
       const promptButton = document.createElement('button');
       promptButton.className = 'secondary';
@@ -4207,7 +4289,10 @@ async function ai(messages, settings, signal, options = {}) {
     if (!model) break;
     attempted.add(model);
     try {
-      const result = await modelRequest(messages, config, model, signal, { tokens: options.tokens || 4096 });
+      const result = await modelRequest(messages, config, model, signal, {
+        tokens: options.tokens || 4096,
+        ...(options.timeout ? { timeout: options.timeout } : {}),
+      });
       preferredModels.set(scope, model);
       return result;
     } catch (e) {
@@ -4667,7 +4752,7 @@ function approveAll(value) {
       v = $('answer' + i);
     if (!c) return;
     if (c && (!manualOpen(f) || sensitiveOpen(f) || !value)) {
-      c.checked = value && !c.disabled && !!v.value.trim() && (!f.existing || overwriting(f, i));
+      c.checked = value && !c.disabled && !!v.value.trim() && !answers[i]?.hold && (!f.existing || overwriting(f, i));
       if (answers[i]) {
         answers[i].approved = c.checked;
         if (!value) answers[i].picked = false;
@@ -5014,6 +5099,7 @@ async function generate(auto = false, signal, retryOnly = false, autoRetried = f
   }
   const activeJD = draftJD;
   seedResume(auto || settings.autoApprove);
+  await tailorFiles(profile, settings, signal, auto || settings.autoApprove);
   const eligible = fields.filter(
     (f) =>
       !f.resumeSelector &&
@@ -5632,6 +5718,38 @@ $('removeResume').onclick = guard(async () => {
     throw e;
   }
 });
+async function saveTailor() {
+  await chrome.storage.local.set({ tailor: tailorConfig });
+  tailored = null;
+  showTailor();
+}
+$('tailorOn').onchange = async () => {
+  tailorConfig.on = $('tailorOn').checked;
+  await saveTailor();
+  status(tailorConfig.on ? 'Tailoring saved: on' : 'Tailoring saved: off');
+};
+$('tailorPrompt').onchange = async () => {
+  const input = $('tailorPrompt'),
+    f = input.files[0];
+  if (!f) return;
+  try {
+    if (!/\.(txt|md)$/i.test(f.name) || !f.size || f.size > 200 * 1024) throw Error('Choose a nonempty .txt or .md file up to 200 KB.');
+    const text = (await f.text()).trim();
+    if (!text) throw Error('The prompt file is empty.');
+    tailorConfig.prompt = { name: f.name, text };
+    await saveTailor();
+    status('Prompt file saved');
+  } catch (e) {
+    showTailor('Could not save prompt file: ' + e.message, 'error');
+  } finally {
+    input.value = '';
+  }
+};
+$('removeTailor').onclick = guard(async () => {
+  tailorConfig.prompt = null;
+  await saveTailor();
+  status('Prompt file removed');
+});
 $('saveprofile').onclick = guard(async () => {
   await chrome.storage.local.set({ profile: { info: $('info').value, resume: $('resume').value } });
   status('Profile saved');
@@ -5686,6 +5804,9 @@ document.querySelectorAll('[data-page]').forEach(
   showResume();
   coverAttachment = (await chrome.storage.local.get('coverAttachment')).coverAttachment || null;
   showCover();
+  tailorConfig = { on: false, prompt: null, ...((await chrome.storage.local.get('tailor')).tailor || {}) };
+  $('tailorOn').checked = !!tailorConfig.on;
+  showTailor();
   memory = (await chrome.storage.local.get('memory')).memory || { facts: {}, knowledge: [], answers: {} };
   showMemory();
   for (const k of ['info', 'resume']) $(k).value = profile[k] || '';
@@ -6070,7 +6191,8 @@ $('report').onclick = guard(async () => {
     }
   }
   for (const [k, v] of Object.entries(memory.facts || {})) if (personalKey.test(k) && typeof v === 'string') secrets.push(v);
-  for (const att of [resumeAttachment, coverAttachment]) if (att?.name) secrets.push(att.name, att.name.replace(/\.[a-z0-9]+$/i, ''));
+  for (const att of [resumeAttachment, coverAttachment, tailored?.resume, tailored?.cover])
+    if (att?.name) secrets.push(att.name, att.name.replace(/\.[a-z0-9]+$/i, ''));
   for (const a of answers) if (typeof a?.value === 'string' && a.value.trim().length >= 25) secrets.push(a.value.trim());
   for (const [k, v] of [...Object.entries(settings), ...Object.entries(searchConfig)])
     if (/key|token|secret/i.test(k) && typeof v === 'string' && v.length >= 6) keys.push(v);
