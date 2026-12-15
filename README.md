@@ -169,3 +169,8 @@ Development tests moved out of the extension folder to `../ApplyPilot-tests`; th
 - Not saved: uploads, date pickers and job-specific questions ("Why do you want to work here?", cover letters, "anything else"). Those still get a fresh AI draft.
 - Reused answers follow the normal approval rules; sensitive questions are prefilled but still need individual approval unless "Fill sensitive questions too" is on.
 - Controlled by the existing Settings toggle, now named "Remember the answers I fill and reuse them for the same question". Saved answers can be searched and deleted in Knowledge, and are included in Export / Import.
+
+## v0.4.60
+- Long dropdowns (Greenhouse "Please indicate your nationality", "In which country do you currently work?"; 200–600 options) lost their option list at scan and appeared as a free-text card. The list is now kept, so the card is a dropdown. Lists over 200 options are not sent to the AI; its answer is mapped onto the list (exact, or a unique near match).
+- Multi-select dropdowns (react-select chips): a picked chip is now verified as "Filled" instead of "Selection clicked; verify", and an existing chip is detected at scan.
+- The sensitive-card note no longer says "Not AI-drafted" (dropdown cards can carry a suggestion); it now says the answer is not filled until you tick Approve for filling.
