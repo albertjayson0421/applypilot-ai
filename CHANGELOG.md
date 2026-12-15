@@ -340,3 +340,7 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - Tailored files now have a review step: they are never approved automatically (also not by "Generate & Fill all answers" or "Approve all"). The card says to view the file and tick Approve.
 - The resume card lists the skills, certifications and languages that were left out because the profile does not show them. The user ticks the ones that are true and clicks "Add ticked to my verified knowledge and rewrite"; they are saved in Memory knowledge and the files are written again.
 - Tests: `tailor.test.js` updated.
+
+### v0.4.93
+- New: "View reference example (not for submission)" on the tailored resume card. One AI request on first click writes an example resume and cover letter to the prompt file without the profile limit and opens it in a tab. Every page carries a red "REFERENCE EXAMPLE - NOT FOR SUBMISSION" line, the first lines list what the profile does not show, and the file is never attached to a form or offered as an attachment.
+- Tests: `tailor.test.js` extended.
