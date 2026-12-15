@@ -1,315 +1,34 @@
-# ApplyPilot AI — MVP
-Load this folder using chrome://extensions → Developer mode → Load unpacked. Click the toolbar icon to open the side panel. In Settings configure an OpenAI-compatible chat completions endpoint, model, API key and data-sharing consent. Save. In Profile paste resume text or upload TXT/MD and enter verified personal details. Save. Scan a job posting, navigate to its application, scan form, generate answers, review and approve individually, then fill. Submit manually.
+# ApplyPilot AI
 
-No build step. Uses vanilla JS and Manifest V3. API keys are stored locally, not encrypted; use a restricted key and trusted browser profile. OpenAI-compatible providers only (including OpenRouter with its endpoint/model); native Anthropic/Gemini APIs not implemented. API calls cost money separately from ChatGPT. No live browser or API testing performed. Generic top-level DOM only; custom widgets, frames, shadow DOM, PDF/DOCX parsing, history, chat, undo, platform adapters and advanced analysis are not implemented. Rescan after dynamic page changes. Check every filled field. Do not use on sites that prohibit automation. Never submits forms. Manual consent and file fields. Use the included test page on a local HTTP server to try scanning. 
+A Chrome side-panel extension (Manifest V3) that scans a job application form, drafts answers from your profile with an AI model, and fills the answers you approve. It never submits an application.
 
-Version 0.1.1: tab URL permission and live JD extraction fixes. If scanning is denied, click Grant site access and approve the current site.
+## Install
+1. Open `chrome://extensions`, turn on Developer mode, click Load unpacked and choose this folder.
+2. Click the toolbar icon to open the side panel.
+3. In Settings enter an OpenAI-compatible chat completions endpoint (for example OpenRouter), a model, your API key and the data-sharing consent, then save. For the Job Finder also save a Tavily key.
+4. In Profile enter your details as `Name: Value` lines, paste or upload your resume text, and optionally save a resume file and a cover letter file.
 
-## v0.2.0
-Approve all/unapprove all, live counters, loading spinner, Midnight/Daylight themes. Auto approval and Generate & Fill only use exact matches from saved profile lines such as `Email: you@example.com`, `Full name: Your Name`, `Phone: ...`, `GitHub: ...`. AI answers still require review; sensitive fields and existing values are skipped. Save theme and auto approval in Settings. Replace files in the existing extension folder and reload to preserve local storage. Browser integration is not verified.
+## Use
+Open the application page, scan the form, generate answers, review and approve them, then fill. Submit on the website yourself. The Help tab in the panel explains every button.
 
-## Clear All (v0.2.1)
-Use Clear All in Job context and confirm to reset the saved JD, detected fields, generated answers, approvals and counters. Profile, resume, API settings, theme and values already entered on the website are preserved. Rescan before starting a new application.
+## Notes
+- No build step: plain JavaScript, loaded as is.
+- API keys, profile and answers are stored in `chrome.storage.local` on this computer, not encrypted. Use a restricted key and a browser profile you trust.
+- API calls are billed by your provider.
+- Check every filled field before you submit, and do not use the extension on sites that prohibit automation.
 
-## v0.2.5
-AI requests now run in the open side panel instead of the service worker. Keep it open. Two questions per batch, compact JD excerpts, 120-second timeout and one retry on transient errors. Retries may consume quota or incur charges on paid models. No automatic provider switching.
+## Files
+- `panel.html`, `style.css`, `panel.js`: the side panel. `pageAgent` in `panel.js` is the code injected into the job page (`scanPage` reads the form, `fillPage` fills it).
+- `search.js`, `joblinks.js`: Job Finder. `memory.js`: saved answers and facts. `background.js`: opens the panel.
+- `CHANGELOG.md`: version history.
 
-### v0.2.8
-Stop cancels the current browser request and retry delay, skips remaining questions, and preserves drafts in the open panel. Generate again to resume. A provider may still process a request already received.
-
-### v0.2.9
-Native select matching and best-effort ARIA combobox selection after approval. Custom selections require visual verification.
-
-### v0.2.10
-Detects visible Yes/No screening button pairs with nearby question text. Clicks approved choices only; checks accessible selection state and reports unverified clicks. Unknown factual answers require confirmation.
-
-### v0.3.1
-Scan a manually filled form to display existing values for eligible stable personal facts. Click Remember verified fact and confirm the value. Existing fields remain protected from autofill. No automatic capture or JD-specific answer reuse. Rescan after editing website values.
-
-## v0.3.2 Smart learning
-Suggestions appear after editing a supported answer in the panel (leave the field to trigger), or scanning a website with existing eligible values. Save suggestion requires confirmation. Dismiss lasts for the panel session. Only allowlisted personal facts and narrowly defined professional questions qualify. No continuous website monitoring or AI extraction. Disable in Settings and save settings.
-
-### In-app Help (v0.3.10)
-Open the Help tab for setup, feature explanations, troubleshooting and privacy guidance.
-
-### Job URL Finder (0.3.13)
-Open the dedicated Job Finder tab, separate from Apply.
-Find related job description and application URLs from the active page using visible link labels, JobPosting metadata and supported ATS URL patterns (Ashby, Lever, Greenhouse, Workday). Inferred URLs are labeled and not network-verified. Open or copy results; no AI requests or new permissions. Generic detection also inspects button destinations, embedded frames, application forms, job text and referrer candidates on any accessible website. Dynamic buttons without exposed URLs may return no link. No buttons are clicked automatically.
-
-### Universal Job Finder 0.4.2
-Search is host-independent. Generic link attributes and multilingual labels are collected; AI may select relevant links by index. Both search modes investigate linked pages; description mode retains the current hostname restriction. JavaScript-only buttons without exposed destinations, private pages and unindexed jobs may remain undiscoverable.
-
-### v0.4.11 Help update
-Expanded in-app Job Finder help covering overrides, both search modes, deeper search, Stop, result filtering, ranking, Open/Copy URL, diagnostics, timing and limitations. No search engine changes.
-
-### v0.4.29
-Resume processing timeout no longer blocks unrelated fields. Busy indicators are scoped by resume-related context; individually busy fields are skipped. Non-file recovery remains available even if resume processing is unconfirmed. Verify attachment and website values before submitting.
-
-### v0.4.30
-Resume attachment verification checks retained file name and size or a visible matching filename in attachment context, independently of parsing status. Existing matching attachments are skipped. Unconfirmed attachments remain flagged.
-
-## v0.4.31
-Persistent sticky status dock with draft/fill counters, state colors and bounded scrollable diagnostics. AI and autofill logic unchanged.
-
-## v0.4.32
-- Resolve native radio question headings from shared containers. Group related checkboxes including unnamed options and hidden conditional inputs. Pronoun groups remain manual.
-
-## v0.4.33
-- Prefer visible ARIA checkbox wrappers over hidden backing inputs; resolve semantic group and option labels separately.
-- Support distinct names in explicit groups, required ARIA controls, and exclusive choices.
-- Reject detached checkbox nodes during verification.
-
-## v0.4.34
-Normalize dropdown placeholders in scanning, recovery and filling; retain real selections and count detected unanswered required fields after filling.
-
-## v0.4.37
-Floating side-panel scroll-to-top button appears after 240 pixels of scrolling; supports reduced motion and both themes. No AI or form logic changes.
-
-## v0.4.38
-Approve all reports a summary in the status bar: approved, skipped (no answer), needing individual approval, manual only, and already filled on the site. Approval rules unchanged.
-
-## v0.4.39
-File inputs ignore generic upload-widget text ("Choose files", "1 file selected", "No file chosen", "Browse", "Drag and drop") as their label and use the nearby field heading instead, so custom file pickers (e.g. Bootstrap custom-file) labelled "Resume" are recognized as the resume attachment. Cover letter, photo and other uploads stay manual.
-
-## v0.4.40
-Read-only date pickers (date/DOB/birth/calendar/datepicker/datetime in class, name, id, placeholder or aria-label) are now scanned and filled; other read-only fields are still skipped. Date of birth comes only from a Profile line such as `Date of birth: 1995-04-21` and is never sent to AI. Dates are converted to the field format (data-date-format or placeholder such as MM/DD/YYYY, default YYYY-MM-DD). Filling briefly lifts read-only, dispatches input/change/blur, restores it and verifies the value. Profile matching now tolerates labels ending in a colon (e.g. "Email:").
-
-## v0.4.41
-Embedded application forms (iframes, e.g. Greenhouse embeds on company career pages) are now scanned. A lightweight probe checks every frame; only frames with form controls are scanned and the one with the most fields is used for generating, filling, retries and resume recovery. If the form frame is on a site without access, use Grant embedded form access (one-time permission), then scan again, or Open embedded form in new tab. Forms on the main page behave as before. Job description scanning still reads the main page.
-
-## v0.4.42
-Custom dropdowns (e.g. react-select on Greenhouse) whose menus exist only while open are now opened briefly during scanning to read their options (ArrowDown, then mousedown/click; menus rendered elsewhere on the page are found too), then closed with Escape; nothing is selected. Answers must match a listed option. Search-as-you-type dropdowns with no listed options stay free text. Displayed selections are recognised as existing answers and used to verify filling.
-
-## v0.4.43
-Custom dropdown filling (e.g. Greenhouse react-select): menus are opened with ArrowDown or mousedown on the control (not only click), the full option list is checked before typing, and matching accepts exactly one candidate: exact text, then case/punctuation-insensitive ("Sr" -> "Sr."), then a unique option starting with the answer ("Philippines" -> "Philippines +63"). Search dropdowns retry with the first part of the answer and select only a single result containing its first and last parts (city and country). Existing displayed selections are preserved, failed attempts clear typed text and close the menu, and success is verified against the chosen option.
-
-## v0.4.44
-Custom dropdowns that open on key-up or mouse-up (e.g. Greenhouse) now open: scanning and filling send full keydown/keyup and pointer/mouse down-up-click sequences instead of single events, and close with Escape keydown/keyup. Comma-separated answers try each part against the option list ("Porac, Pampanga, Philippines" -> "Philippines"). Selections whose widget displays only part of the option (e.g. "+63" for "Philippines+63") are verified as filled. Verified on the live Greenhouse form in headless Chrome.
-
-## v0.4.45
-- Saved screening answers: Profile lines such as `Country: Philippines`, `Current location: ...`, `Seniority: Sr.`, `Employment type: Full-time`, `Source: LinkedIn`, `Notice period: 2 weeks`, `Hourly rate: 25 USD`, `Years of experience: 8`, `English level`, `Remote`, `Willing to relocate` answer matching questions locally without AI. A line with the exact question text (`What is your notice period?: 2 weeks`) also works. Dropdown answers must match exactly one option; otherwise the question goes to AI. Sensitive/manual fields are never answered this way. Exact matches can be auto-approved; adjusted matches need review.
-- Rate limits: when the provider is cooling down or returns HTTP 429, generation waits for the cooldown (countdown shown, max 90 s) and retries only failed questions once, with the same model. Stop cancels.
-
-## v0.4.46 — Development tests
-Automated tests live in the sibling folder `../ApplyPilot-tests` (outside the extension, so they are never packaged; no change to extension behavior). Requires Node.js. Set APPLYPILOT_DIR to test an extension folder elsewhere.
+## Development
+Tests live outside the extension in `../ApplyPilot-tests` (Node.js required):
 
 ```
 cd ../ApplyPilot-tests
-npm install        # once: jsdom and puppeteer-core
-npm test           # all tests/*.test.js (offline, about 15 s)
-npm test -- frames # only files whose name contains "frames"
-npm run test:live  # real Greenhouse form in local headless Chrome (network; never submits)
+npm install
+npm test            # offline regression tests
+npm run test:live   # real public forms in local headless Chrome; never submits
+npm run format      # reformat panel.js after editing
 ```
-
-Coverage: Approve all summary, resume label detection, read-only date pickers, embedded form frames, custom dropdown scanning and filling (react-select), saved screening answers, generation with rate-limit auto-retry (full panel in jsdom with a fake AI endpoint), and static checks (syntax, manifest, displayed version, identical scanPage copies). Live test env vars: CHROME_PATH, FORM_URL, HOST_RESOLVER_RULES. Run `npm test` before each release.
-
-## v0.4.47
-Development tests moved out of the extension folder to `../ApplyPilot-tests`; the extension folder now contains only extension files (about 256 KB). No functional changes.
-
-## v0.4.48
-- Hidden file inputs (`aria-hidden`) inside visible upload widgets ("Choose a file / or drop it here") are detected; the nearby heading names them, so a Resume upload gets the saved resume attachment. Hidden templates stay ignored.
-- Honeypot (bot-trap) fields are never shown, sent to AI or filled: instruction-only labels ("Leave this empty", "Do not fill this field"), trap-like names (honeypot, hp_, bot-trap), or unreachable fields (tabindex -1) inside aria-hidden containers. Filling them can get an application discarded as spam.
-- Attachment verification also accepts the file name shown with its size (e.g. "resume.pdf 1 KB") when the website clears its file input after reading it.
-
-## v0.4.49
-- **Report problem** button (Apply page, 02 · Application). Saves `applypilot-report-<site>-<time>.json` to Downloads with the extension version, page and frame URLs, embedded frames without access, scan results, each answer card's state and note, recent status messages, and a copy of the form. If the form was not scanned on this tab, it scans for the report only; panel answers are unchanged.
-- Privacy in the report: typed values, textarea text, selections, hidden input values (tokens), scripts, styles and inline handlers are removed. Identifying profile lines (name, email, phone, address, links, birth date, ID numbers), Memory facts of those types, the resume file name, long answers, emails, phone-like numbers and the AI/Tavily API keys are replaced with `[redacted]`. Values the website itself pre-filled are kept. No AI or network calls. Check the file before sharing it.
-- Development: the project and the tests are git repositories; tests gained a fixture corpus of real forms (see `../ApplyPilot-tests/README.md`).
-
-## v0.4.50
-- Phone fields with a country/dial-code picker (intl-tel-input and similar: an unlabelled country button or select beside one phone input) are handled as one field. The picker is no longer a separate card, so its location-based default (e.g. "Malaysia +60") is no longer shown as "Existing value preserved".
-- Filling a phone with a country code (`+63 …` or `0063 …`) makes the picker match. If the site switches country itself, that is accepted; otherwise ApplyPilot chooses the single country with that dial code from the list. Codes shared by several countries (+1, +7, +44…) are not guessed unless the site picks one: the card says "Check country code".
-- Verification compares the selected dial code plus the digits in the box with your number, so a reformatted national number ("950 618 6342" with +63) counts as Filled instead of "Check validation". When the site shows the dial code separately, only the national number is kept in the box.
-- A saved phone without a country code is still typed, but if the site's picker shows a different code the card says "Check country code" and asks you to save Phone with your country code (e.g. `Phone: +63 912 345 6789`).
-- Labelled country questions (e.g. Greenhouse "Country") and phone fields without a picker are unchanged.
-
-## v0.4.51
-- Dropdown libraries: Select2, Chosen, Tom Select, Choices.js, MUI Select/Autocomplete and Ant Design Select are filled through their own menus, so the visible widget and the site's data both change. A hidden `<select>` behind such a widget is scanned once, with the widget's question and options.
-- Ant Design Select: options are read from the visible menu when the accessibility list holds only part of them, and the shown value is checked after picking.
-- Date pickers: flatpickr, Pikaday-style, react-datepicker and Ant Design DatePicker are recognised. Dates are chosen in the calendar when the field is read-only; dates in several formats ("2026-01-15", "15/01/2026", "January 15, 2026") are understood.
-- Location fields that clear themselves unless a suggestion is picked (e.g. Lever "Current location") now pick the single matching suggestion. If several match, the card says to choose on the site. Country names match ISO codes ("Philippines" = PH/PHL).
-- Short labels inside a labelled group get the group name, e.g. "Expected salary — Amount".
-- More sensitive questions stay manual: ethnicity (Hispanic/Latino), sexual orientation, transgender/LGBT, marital status, pregnancy, medical conditions.
-- Upload fields labelled only "Drop files here", "2 files selected" or "(.pdf, .docx)" use the nearby question or heading. Video/audio recording widgets no longer appear as extra upload cards.
-- Hidden placeholder characters (zero-width spaces) and "-- Select --" first options are no longer read as existing answers.
-
-## v0.4.52
-- Job Finder is faster. A normal search used two AI requests before and between the web searches, plus one AI request for every 8 URLs found. It now runs about three web searches together and one AI request for the 12 strongest results. The AI job-reading request runs only when the page does not state the company (or for Search deeper).
-- Results appear as soon as the web searches finish, ranked from evidence; the AI check then refines the order.
-- Ranking no longer depends on the AI alone. Each URL is scored from: title words in the result title/URL, company match, employer site or application-system site (Greenhouse, Lever, Ashby, Workday…), job board copy (LinkedIn, Indeed… are always "listing" and rank lower), job-list pages, and closed postings (capped and marked "may be closed").
-- One web search is limited to application-system sites, where the original form usually lives. An "Apply" link found on the current page ranks high.
-- If the AI is unavailable, the evidence-based ranking is still shown. Rows not checked by AI say "not AI-checked".
-- Not live-tested with real API keys in this release: verified with mocked search/AI responses only.
-
-## v0.4.53
-- A phone box that the site pre-fills with only a dial code (e.g. Recruitee shows "+972" or "+31" from your location) is no longer treated as "Existing value preserved". The card is editable and filling replaces the default. A real number already in the box is still preserved.
-- When your saved phone has no country code and the site needs an international number, the card says "Check country code" and asks you to save Phone with your country code, instead of "Check validation".
-
-## v0.4.54
-- A question answered by a video or audio recorder (e.g. Recruitee "Why are you interested…?" with Record Video / Upload Video) now appears as one manual card named after the question, with the note "Video or audio answer: record or upload it on the site yourself". ApplyPilot never fills it and never attaches the resume to it.
-
-## v0.4.55
-- "Unable to locate field" after a resume upload (Greenhouse School / Degree): when the site redraws part of the form during filling, a dropdown whose option list was empty at scan time and loaded later is now matched again by its question and type. If two fields share the same question, nothing is guessed.
-- Native dropdown verification reads the selected option by index.
-
-## v0.4.56
-- New setting: Settings → Preferences → "Fill sensitive questions too (gender, ethnicity, veteran, disability, consent, work authorization)". Off by default (unchanged behaviour: these cards stay manual). When on, sensitive cards get suggested answers, can be edited, are included in Approve all and are filled like other fields. Uploads and video answers stay manual. Nothing is submitted automatically; check these answers before you submit.
-
-## v0.4.57
-- Sensitive text questions (for example "By indicating your full name, you confirm…") could not be typed in: the card was read-only with "Manual confirmation required". Every sensitive card except file uploads can now be typed in or chosen and individually approved, even with "Fill sensitive questions too" off. With the setting off these cards are still not AI-drafted and not included in Approve all.
-- A leading "*" required marker is removed from questions ("*First name" → "First name"); the field is still marked required.
-- Upload labels built from aria-labelledby drop generic button text ("Resume Choose file" → "Resume").
-- If the page reloads or navigates during filling and the result is lost, the panel shows a clear message instead of "Cannot read properties of null".
-
-## v0.4.58
-- Stop button now also works while filling ("Fill approved answers" and the fill step of "Generate & Fill"). It stops after the field being filled, leaves the remaining answers approved, and the status shows how many are left. Press "Fill approved answers" again to continue. Stop already worked for answer generation and Job Finder searches.
-
-## v0.4.59
-- Answer memory: when an approved answer is filled successfully, it is saved on this computer (Knowledge → Saved answers) and reused the next time the same question appears, on any site, with no AI call. Matching ignores case, punctuation and required markers. Choices are saved by option label, so they map onto another form's option list.
-- Not saved: uploads, date pickers and job-specific questions ("Why do you want to work here?", cover letters, "anything else"). Those still get a fresh AI draft.
-- Reused answers follow the normal approval rules; sensitive questions are prefilled but still need individual approval unless "Fill sensitive questions too" is on.
-- Controlled by the existing Settings toggle, now named "Remember the answers I fill and reuse them for the same question". Saved answers can be searched and deleted in Knowledge, and are included in Export / Import.
-
-## v0.4.60
-- Long dropdowns (Greenhouse "Please indicate your nationality", "In which country do you currently work?"; 200–600 options) lost their option list at scan and appeared as a free-text card. The list is now kept, so the card is a dropdown. Lists over 200 options are not sent to the AI; its answer is mapped onto the list (exact, or a unique near match).
-- Multi-select dropdowns (react-select chips): a picked chip is now verified as "Filled" instead of "Selection clicked; verify", and an existing chip is detected at scan.
-- The sensitive-card note no longer says "Not AI-drafted" (dropdown cards can carry a suggestion); it now says the answer is not filled until you tick Approve for filling.
-
-## v0.4.61
-- New button under Approve all: "Approve N sensitive answers too". It appears when sensitive cards (consent, gender, nationality, ethnicity…) have an answer that is not approved, and approves them in one click. Approve all still skips them unless "Fill sensitive questions too" is on.
-- The Approve all status now says "N sensitive not approved yet" and points to the button instead of "need individual approval".
-
-## v0.4.62
-- The "Need attention" counter in the status bar is now clickable: it scrolls to the next question that needs attention, highlights it, and shows "Needs attention 2 of 5: <question>". Click again for the next one. It clears any question search/filter first so the card is visible.
-- "Fill sensitive questions too" is now on by default: sensitive questions (gender, nationality, ethnicity, veteran, disability, consent) get suggested answers and are included in Approve all and filling. Turn it off in Settings → Preferences to go back to individual approval. Final submission is still always manual.
-
-## v0.4.63
-- "Generate & Fill verified fields" is now "Generate & Fill all answers": one click generates answers, approves every answer (sensitive questions included while "Fill sensitive questions too" is on) and fills the form. Uploads without a saved resume are not touched, and nothing is submitted.
-- New setting, on by default: Settings → Preferences → 'One-click "Generate & Fill" fills all answers, including AI drafts'. Turn it off to get the old behaviour (only exact saved profile matches are filled; AI drafts wait for review).
-
-## v0.4.64
-- Knowledge → Saved answers: each saved answer now has an Edit button. Change the text and press Save; the updated answer is used the next time the same question appears. For choice answers (Yes/No, dropdowns), type the option text exactly as the site shows it.
-
-## v0.4.65
-- Dropdown fix (Workable and similar): a dropdown that names its option list in both `aria-controls` and `aria-owns` had every option counted twice, so the fill reported "No unique matching dropdown option". Options are now counted once.
-- Resume already attached: when the site shows an attached file (a file name next to a delete/remove/replace control), the upload field and the site's "Import resume" button are treated as already done. The import is no longer repeated on each fill (repeating it made Workable add the same Experience entries again). The attached upload is labelled by its real name ("Resume") instead of "Replace file".
-
-## v0.4.66
-- Radio groups without a label of their own (Rippling's SMS consent Yes/No) were skipped by the scan. The text block directly before the group is now used as the question.
-- Upload fields that already show an attached file keep their real name ("Résumé", "Cover letter") instead of the file chip text, and are recognised as attached even when the site shortens the file name ("Senior Full Sta...pdf") or labels its remove button indirectly.
-
-## v0.4.67
-- Side panel redesign (style and button positions only; no behaviour changes): underline tab bar in a single row, the hero banner removed, buttons grouped in aligned rows (Scan form + Generate answers, Approve all + Unapprove all, Grant access + Scan JD, Clear JD + Clear All), "Generate & Fill all answers" as the main green action, "Report problem" moved to a quiet footer row, section headings as small caps labels, cleaner cards, focus rings, consistent spacing and a refreshed dark and light palette.
-
-## v0.4.68
-- New "04 · Submit" card on the Apply tab with a "Submit application" button. It finds the website's own final Submit / Apply button and clicks it only after you press the button and confirm in a dialog. The dialog names the site button and warns when fields on the site look empty or invalid, or when panel questions still need attention.
-- Nothing is clicked when: the form was not scanned, the site button is disabled (required fields or captcha pending), the page only has a Next / Continue step, or more than one possible submit button is found.
-- ApplyPilot still never submits on its own: scanning, generating and filling do not touch the submit button. After the click the panel reports what the site shows; it does not claim the application was received, so check the website's confirmation.
-
-## v0.4.69
-- Replace a site value from the panel: cards for text fields and normal dropdowns that already have a value on the site are now editable. Type a different answer, tick Approve for filling, and Fill replaces the site value. The card shows which site value will be replaced. Untouched existing values are never overwritten, and Approve all / Generate & Fill only include existing cards you edited.
-- If a field was empty when the fill started and the site's own autofill (for example a resume import) wrote into it during the fill, the approved panel answer now replaces it instead of "Skipped existing value".
-- Stricter Submit: "Submit application" is blocked while fields on the website are empty-required or marked invalid, or while panel questions need attention. The status lists the fields by name and the panel jumps to the first question that needs attention. A separate "Submit anyway" button appears after a block; it still asks for confirmation and lists what looks incomplete.
-
-## v0.4.70
-- Fill no longer stops with "Rescan current page" when the website only rewrites its own URL. Workable adds `?autofill` to the address after a resume import; the panel compared the tab URL with the scanned URL exactly, so Fill approved answers, Generate and Submit were refused and blank fields stayed blank. The panel now checks whether the scanned fields are still in the page; if they are, it carries on. A really different page still asks for a rescan.
-- After a submit that the website confirms, the job description, scanned fields, answers and approvals are cleared automatically. Success is claimed only when a new confirmation message (for example "Thank you for applying") appears after the click and the scanned form is gone. If the site shows an error, a captcha or nothing recognisable, nothing is cleared. Profile, resume, memory and settings are kept.
-
-## v0.4.71
-- A field that got a value on the site after the scan (the site's own resume autofill, or something typed by hand) is no longer stuck on "Skipped existing value". The first fill still does not overwrite it, but the card now shows the site value and says so; tick Approve for filling and fill again to replace it with the panel answer. Before, the card did not know the site value existed, so every fill was skipped.
-
-## v0.4.72
-- Ticking "Approve for filling" on a card by hand now means overwrite: if the site already has a different value in that text field or normal dropdown, Fill replaces it with the panel answer instead of returning "Skipped existing value". Approve all and Generate & Fill are unchanged and still never overwrite a value that is already on the site.
-
-## v0.4.73
-- Submit: a successful submission is no longer reported as "website still shows the form". Two causes: an older notice already on the page (Workable's "Autofill completed!") was read as a submit error, and the panel looked only once, 2.5 seconds after the click, while the site was still sending. Now only a message that appears after the click counts, and the panel keeps watching for the website's confirmation for about 20 seconds. When it appears, the status says "Submitted successfully" and the job data is cleared.
-- Scan: text inside an icon (`<svg><desc>`) is no longer used as a field name. Workable's Photo and Resume uploads were named "SVGs not supported by this browser.", which also made Submit report questions needing attention under that name.
-
-## v0.4.74
-- Submit is no longer blocked by an upload or resume-import card that was skipped because the site already has the file ("Skipped existing file"). That result is not a problem: the card is now treated as done, its note says a file is already attached, and it is not counted as needing attention.
-
-## v0.4.75
-- The "Needs attention" badge on a card is removed once that card is filled successfully. Before, a card the AI could not answer kept the badge after you typed the answer yourself and filled it.
-
-## v0.4.76
-- Help tab updated for v0.4.65 to v0.4.75: one-click Generate & Fill, card badges, replacing values already on the website, the new "Submit — sending the application" section (block rules, Submit anyway, confirmation and automatic clearing), and troubleshooting entries for "Skipped existing value", "Rescan current page" and blocked or unconfirmed submits.
-
-## v0.4.77
-- Follow-up questions that a site adds while the form is being filled (for example Greenhouse shows "Please identify your race" after "Are you Hispanic/Latino? No") are picked up without a manual rescan. After each fill the panel checks the page again; new questions get their own cards and are drafted (saved answers first, AI only for the new questions). Generate & Fill all answers also approves and fills them, for up to three rounds. After Fill approved answers they are drafted and wait for your approval; the status names them.
-
-## v0.4.78
-- Cover letter file: Profile has a second saved attachment. It is attached to upload fields named Cover letter (not to combined resume/cover fields), with the same approval rules as the resume.
-- Uploads with a meaningless accessible name such as `aria-label="file-input"` (BambooHR) are named from the visible label next to them, so "Resume" is recognised and the saved resume is attached.
-- Dropdown buttons whose accessible name is "label + current value" ("State –Select–", "Country United States") are named by the label only, and are required when the hidden native select behind them is required.
-- Synthetic clicks now carry `detail: 1` like a real mouse click. BambooHR's dropdowns ignore clicks with `detail: 0`, so they never opened.
-- A value already shown in a custom dropdown can be replaced (edit the answer, tick Approve). A Country dropdown whose site default differs from the Profile country proposes the Profile country.
-- "Date available" style date fields are filled from the Profile availability / notice period ("Immediately" = today).
-- Checkbox lists whose inputs have numbered names (JazzHR `resumator-checkbox-123-1`, `-2`, …) are grouped under their question. Before, each option was its own card named "None" or "Others", and identical names in two lists gave "Field identity ambiguous; rescan".
-
-### v0.4.79
-- Dropdown fill waits (up to about 6 s) for an option list that is still loading on the site. BambooHR loads its Country list with a separate request; a fill that started first found an empty list and reported "No unique matching dropdown option" for Country and State. A list that never arrives now reports "Dropdown has no options yet" and is retried once.
-- Country is filled before the other fields, because State / Province usually depends on it.
-- The dropdown "control" lookup no longer mistakes a field wrapper such as `MuiFormControl-root` for the clickable control.
-- "Date available": more Profile wordings (`Available to start:`, `Start date:`, "one month", "available to start immediately"); several lines are accepted when they give the same date.
-- Checkbox lists that already have ticks on the site, or were just filled, can be changed: edit the ticks on the card, tick Approve for filling, fill again. Before, the ticks could be changed after a fill but Approve answered "This field already has this value on the site".
-
-### v0.4.80
-- Submit: a link styled as a button is now recognised as the site's submit button (JazzHR / applytojob.com uses `<a href="#">Submit Application</a>`). Before, only real buttons were looked at, so the panel said "No submit button found". A link counts only when it does not lead to another page (no address, `#` or `javascript:`), so an "Apply now" link to a different page is never clicked. A link button marked with the class `disabled` is treated as disabled.
-
-### v0.4.81
-- Shadow DOM forms: sites built from web components (SmartRecruiters "Easy apply", and other component-based career pages) keep every input, label and button inside shadow roots. The scan saw none of them: on SmartRecruiters it found one field, the hidden profile photo upload. Scanning, filling, checking and "Submit application" now look inside shadow roots too (open ones, and closed ones where Chrome allows it for extensions).
-- Field names inside components: taken from the label inside the component, or from the component's own `label` / `aria-label` attribute; `required` on the component marks the field required. Text passed through slots (section titles such as "Resume *", button text such as "Submit") is read.
-- Typed values are sent with events that cross the shadow boundary, so the website's own code notices them.
-- An image upload named "Upload profile image" keeps that name instead of borrowing unrelated nearby text ("Fields marked with * are required.").
-- Report problem now includes the content of shadow roots (cleaned and redacted like the rest), so a report from such a site shows the real fields.
-- Pages without shadow roots behave exactly as before. The website's own scripts are not affected: the change lives only in the extension's isolated script world.
-- Tested on a local page that imitates the SmartRecruiters component structure, in jsdom and in headless Chrome. Not tested on the live SmartRecruiters form: it shows automated browsers an error page. Its City search box and phone country picker are custom widgets inside shadow roots and may still need work.
-
-### v0.4.82
-Zoho Recruit and similar forms built from custom components (checked on a live Zoho Recruit form in headless Chrome with test data; nothing submitted):
-- Field names: a field inside a custom component is named from the component's own label attribute (`label`, `aria-label`, `cx-prop-label`…) when the component holds only that field. Fixes the Salutation dropdown shown as a second "First Name", and Zip/Postal Code, City, State/Province, Mobile, Skill Set and X (formerly Twitter) shown as "inputId", "rec-form_…", "Search and add skills" and "@". A required star on the row label is kept.
-- "-None-" in a dropdown is a placeholder, not an existing answer, so Salutation and Current Job Title are no longer "Existing value on the site".
-- Phone: a picker that shows only a dial code, e.g. "(+60)", beside a plain text box is treated as one phone field (no "Unlabeled field" card). Filling `+63 912 345 6789` switches the picker to +63 and leaves the national number in the box.
-- Text boxes with suggestions (Zip, City, State): the suggestion list of the field itself is read (not another field's list). When no single suggestion matches, the answer stays as typed text if the website keeps it, instead of "No unique matching dropdown option". A box that clears itself still reports the problem.
-- Radio buttons and checkboxes inside a hidden pop-up (Zoho "Choose skill proficiency") are no longer scanned as a question.
-- Uploads described as "resumes" / "CVs" (plural) are recognised as resume uploads.
-- Not changed: the Country box on this form held "Philippines +63". That text came from Saved answers (an option label saved on another site), not from the scan. Edit or delete it in Knowledge → Saved answers.
-
-### v0.4.83
-Teamtailor career sites (checked on a live Teamtailor form in headless Chrome; nothing submitted):
-- A dropdown built as a button that opens a menu of single-choice items (`role=menu` with `role=menuitemradio`) is now scanned and filled like any other dropdown. Fixes the required "How did you hear about us?" question missing from the panel. The pick is confirmed through `aria-checked`, the menu is closed afterwards, and a rescan shows the chosen option as the existing value.
-- A trigger that repeats its placeholder for screen readers ("Select an option Select an option") is read as empty, not as an existing answer.
-- Plain action menus (Share, settings) are still ignored.
-- Known: the question text of this dropdown includes its help text, and it is listed after the other fields.
-
-### v0.4.84
-Resume upload boxes whose link only opens the file picker (Zoho Recruit "Autofill Application"; checked on the live form in headless Chrome with a dummy PDF, nothing submitted):
-- A link such as "Upload your resume" inside a drop zone was treated as an upload-mode switch. ApplyPilot clicked it, waited for the hidden file input to become visible, and gave up with "Resume upload mode not activated; open Attach resume manually". Now, when the click only opens the file picker of that same input, the picker is cancelled and the file is attached to the input directly.
-- A real mode link (one that reveals the upload input) works as before, and a link that reveals nothing still reports the problem.
-- On Zoho the site then parses the resume, fills its own fields and attaches the file to the Resume field; the later Resume card reports the existing file.
-
-### v0.4.85
-careers-page.com forms (checked on a live form in headless Chrome with a dummy PDF; nothing submitted):
-- Resume upload shown as a read-only "Select the attachment" box with a Browse button: the real file input is hidden and has no label of its own, and the read-only box beside it stopped the label search, so the upload was dropped from the scan. A read-only box next to a file input no longer blocks the label search; the field is scanned as "Resume*" and the saved resume is attached.
-- A tick box built as a button with `role=checkbox` was skipped because its element type is "button". It is now scanned, named from the text beside it ("I agree to the terms and conditions & privacy policy") and ticked like other checkboxes. Consent boxes still need your approval.
-- Test tooling: fixtures made from reports now include shadow DOM content.
-
-### v0.4.86
-Dropdowns that build their list only when opened (Zoho Recruit "Current Job Title"; checked on the live form in headless Chrome, nothing submitted):
-- The scan saw such a dropdown with no options, so the AI wrote a free-text answer (a real job title) that could never match the site's choices. A dropdown that reports itself closed and has no options yet is now opened once during the scan, its options are read, and it is closed again without selecting anything. The AI then answers from the real choices. At most 12 such dropdowns are opened per scan.
-- When no option matched, the dropdown was left open over the form. Cause: once the site moves its list to the end of the page, the check for "are options still showing" also counted unrelated page elements with "option" in their class name, so after Escape closed the list the trigger was clicked again and reopened. The same false positive could stop a later fill from opening the list. The lookup no longer widens to the whole page, and closing follows the dropdown's own `aria-expanded` state when it has one.
-
-### v0.4.87
-Forms that repeat the same fields, and a résumé that was uploaded again on every fill (UKG / UltiPro and Zoho Recruit reports; Zoho checked on the live form in headless Chrome, nothing submitted):
-- **Résumé uploaded again on every fill.** After a site takes the résumé and hides its upload box, the hidden file input was still offered as an empty résumé field. Every fill uploaded again, the site restarted its import and rebuilt the form mid-fill ("Unable to locate field", cleared address). A file input that is hidden together with its own label is no longer offered. One hidden behind a visible label or button still is.
-- **"Field identity ambiguous; rescan" on repeated fields.** Same-named fields (Location, Work Duration, Skill level, "I currently work here") now get their own name: the name of the block they sit in ("Work Experience 2 — Location"), else the text that describes them ("Skill level — C#"), else a number ("Work Duration (1 of 4)"). The AI can tell them apart and each one is found again when the site redraws the form during filling.
-- **Dropdowns with the same name had no options.** The dropdown pass skipped a trigger whose name matched another dropdown, so Zoho's four month/year lists per row were never read. They are now opened and read like other lazily built lists (limit raised from 12 to 40 per scan, about 6 seconds at most).
-- **Doubled labels** ("First Name First Name") when a page uses the same id twice: label text is counted once, and visible labels win over hidden ones. A more specific accessible name ("From month") is used over a bare label ("Month").
-- **Problem reports:** sign-in tokens in page addresses (JWTs, `id_token=`, `access_token=` and similar) are removed from the report.
-- **Placeholder taken for a value (Himalayas):** a dropdown showing "Choose one", or any text the site marks with `data-placeholder`, was treated as already filled and got no answer. It is now empty.
-- **Native date boxes (Himalayas "Date of Graduation": "Check validation"):** a browser date box only accepts YYYY-MM-DD. The AI is now asked for that format and the answer is converted before typing; a date without a day is reported as "Date not recognised" instead of being typed.
-- Known limits: UKG and Himalayas were not run live (sign-in needed); they are covered by tests that copy their markup. A field's name changes when it gains a block name or number, so a saved answer for the old name is not reused. Zoho's hidden "Choose skill proficiency" pop-up is still scanned.
-
-### v0.4.88
-- Maintenance only, no behaviour change. `scanPage` now exists once: the scanner and the filler live inside one injected function, `pageAgent`, instead of the scanner being copied into `fillPage`. `panel.js` went from 245 KB to 196 KB before formatting.
-- `panel.js` is formatted one statement per line (Prettier, single quotes, width 140). The minified code before and after formatting is byte-identical.
