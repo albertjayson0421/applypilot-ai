@@ -227,3 +227,6 @@ Development tests moved out of the extension folder to `../ApplyPilot-tests`; th
 
 ## v0.4.74
 - Submit is no longer blocked by an upload or resume-import card that was skipped because the site already has the file ("Skipped existing file"). That result is not a problem: the card is now treated as done, its note says a file is already attached, and it is not counted as needing attention.
+
+## v0.4.75
+- The "Needs attention" badge on a card is removed once that card is filled successfully. Before, a card the AI could not answer kept the badge after you typed the answer yourself and filled it.
