@@ -45,3 +45,5 @@ html{overflow-x:clip;overflow-y:auto}body{overflow:visible;overflow-x:clip}
 #scrollToTop[hidden]{display:none!important}
 #scrollToTop:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 body{padding-bottom:76px}
+
+.status-counters>.status-jump{cursor:pointer;border-color:var(--status-tone,var(--line))}.status-counters>.status-jump:hover,.status-counters>.status-jump:focus-visible{filter:brightness(1.25);outline:2px solid var(--status-tone,var(--line));outline-offset:1px}.status-counters>.status-jump small{text-decoration:underline}.field.attention-flash{outline:3px solid #f5b83d;outline-offset:2px;transition:outline-color .3s}

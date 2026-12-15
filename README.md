@@ -178,3 +178,7 @@ Development tests moved out of the extension folder to `../ApplyPilot-tests`; th
 ## v0.4.61
 - New button under Approve all: "Approve N sensitive answers too". It appears when sensitive cards (consent, gender, nationality, ethnicity…) have an answer that is not approved, and approves them in one click. Approve all still skips them unless "Fill sensitive questions too" is on.
 - The Approve all status now says "N sensitive not approved yet" and points to the button instead of "need individual approval".
+
+## v0.4.62
+- The "Need attention" counter in the status bar is now clickable: it scrolls to the next question that needs attention, highlights it, and shows "Needs attention 2 of 5: <question>". Click again for the next one. It clears any question search/filter first so the card is visible.
+- "Fill sensitive questions too" is now on by default: sensitive questions (gender, nationality, ethnicity, veteran, disability, consent) get suggested answers and are included in Approve all and filling. Turn it off in Settings → Preferences to go back to individual approval. Final submission is still always manual.
