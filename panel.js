@@ -28,14 +28,16 @@ async function submitPage(click){
  const visible=b=>b.getClientRects().length>0;
  const final=/^(?:submit(?: (?:my |your |the )?application(?: form)?| (?:and|&) (?:finish|apply)| form)?|apply(?: now| for (?:this|the) (?:job|position|role))?|send(?: (?:my |your |the )?application)?|(?:complete|finish|confirm)(?: (?:my |your |the )?application)?)$/i;
  const step=/^(?:next|continue|save (?:and|&) continue|next step|proceed|review)\b/i;
- const all=[...document.querySelectorAll('button,input[type=submit],input[type=button],[role=button]')].filter(visible);
+ // Links used as buttons (JazzHR: <a href="#" class="btn">Submit Application</a>) count only when they do not navigate: no href, "#…" or javascript:.
+ const linkButton=e=>e.tagName!=='A'||e.getAttribute('role')==='button'||/^\s*(?:$|#|javascript:)/i.test(e.getAttribute('href')||'');
+ const all=[...document.querySelectorAll('button,input[type=submit],input[type=button],[role=button],a')].filter(e=>visible(e)&&linkButton(e));
  const forms=new Set([...document.querySelectorAll('[data-applypilot]')].map(e=>e.closest('form')).filter(Boolean));
  let c=all.filter(b=>final.test(text(b)));c=c.filter(b=>!c.some(o=>o!==b&&b.contains(o)));
  const inForm=c.filter(b=>forms.has(b.form||b.closest('form')));if(inForm.length)c=inForm;
  if(c.length>1){const typed=c.filter(b=>String(b.getAttribute('type')||'').toLowerCase()==='submit');if(typed.length===1)c=typed;}
  if(!c.length){const s=all.find(b=>step.test(text(b)));return {found:false,step:s?text(s):''};}
  if(c.length>1)return {found:false,ambiguous:c.map(text)};
- const b=c[0],label=text(b),disabled=!!b.disabled||b.getAttribute('aria-disabled')==='true';
+ const b=c[0],label=text(b),disabled=!!b.disabled||b.getAttribute('aria-disabled')==='true'||b.tagName==='A'&&b.classList.contains('disabled');
  const ref=x=>(x.getAttribute('aria-labelledby')||'').split(/\s+/).map(id=>document.getElementById(id)?.textContent||'').join(' ').replace(/\s+/g,' ').trim();
  const nameOf=e=>{let t=ref(e)||Array.from(e.labels||[]).map(l=>l.textContent).join(' ').replace(/\s+/g,' ').trim()||e.getAttribute('aria-label')||'';for(let p=e.parentElement,d=0;!t&&p&&d<4;p=p.parentElement,d++){const x=p.querySelector('[aria-labelledby]');if(x)t=ref(x);}return String(t||e.getAttribute('placeholder')||e.name||e.id||'Unnamed field').replace(/^\s*\*\s*|\s*\*\s*$/g,'').slice(0,80);};
  // Fields the site marks invalid, native required fields that are empty, and aria-required text fields that are empty.

@@ -252,3 +252,6 @@ Development tests moved out of the extension folder to `../ApplyPilot-tests`; th
 - The dropdown "control" lookup no longer mistakes a field wrapper such as `MuiFormControl-root` for the clickable control.
 - "Date available": more Profile wordings (`Available to start:`, `Start date:`, "one month", "available to start immediately"); several lines are accepted when they give the same date.
 - Checkbox lists that already have ticks on the site, or were just filled, can be changed: edit the ticks on the card, tick Approve for filling, fill again. Before, the ticks could be changed after a fill but Approve answered "This field already has this value on the site".
+
+### v0.4.80
+- Submit: a link styled as a button is now recognised as the site's submit button (JazzHR / applytojob.com uses `<a href="#">Submit Application</a>`). Before, only real buttons were looked at, so the panel said "No submit button found". A link counts only when it does not lead to another page (no address, `#` or `javascript:`), so an "Apply now" link to a different page is never clicked. A link button marked with the class `disabled` is treated as disabled.
