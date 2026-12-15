@@ -335,3 +335,8 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - Without a prompt file, job description or resume text, or when the request fails, the saved file is used and the card says why.
 - New file `tailor.js` (prompt, fact check, PDF writer with standard fonts). `ai()` accepts a longer timeout for this request (180 s).
 - Tests: `tailor.test.js`.
+
+### v0.4.92
+- Tailored files now have a review step: they are never approved automatically (also not by "Generate & Fill all answers" or "Approve all"). The card says to view the file and tick Approve.
+- The resume card lists the skills, certifications and languages that were left out because the profile does not show them. The user ticks the ones that are true and clicks "Add ticked to my verified knowledge and rewrite"; they are saved in Memory knowledge and the files are written again.
+- Tests: `tailor.test.js` updated.

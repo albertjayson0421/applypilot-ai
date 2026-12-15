@@ -123,15 +123,15 @@ async function tailorFiles(profile, settings, signal, approve) {
     answers[i] = {
       value: att.name,
       note:
-        'Tailored for this job.' +
+        'Tailored for this job. View the file, then tick Approve for filling.' +
         (tailored.removed.length
           ? ' Left out because your profile does not show it: ' + tailored.removed.slice(0, 12).join('; ') + '.'
           : '') +
         (tailored.gaps.length ? ' The job asks for: ' + tailored.gaps.slice(0, 8).join('; ') + '.' : '') +
-        (doubts.length ? ' Not found in your profile, so view the file and tick Approve yourself: ' + doubts.join('; ') + '.' : ''),
+        (doubts.length ? ' Not found in your profile, check these in the file: ' + doubts.join('; ') + '.' : ''),
       verified: true,
-      approved: !!approve && !doubts.length,
-      hold: !!doubts.length,
+      approved: false,
+      hold: true,
       tailored: true,
     };
   }
@@ -3879,6 +3879,38 @@ function render() {
       view.textContent = 'View tailored ' + (isCoverField(f) ? 'cover letter' : 'resume');
       view.onclick = () => openAttachment(tailoredFor(f));
       box.append(view);
+      // Review step: left-out skills, certifications and languages that the user really has can be confirmed here.
+      const claims = isResumeField(f) ? tailored.removed.filter((x) => /^(skill|certification|language): /.test(x)) : [];
+      if (claims.length) {
+        const confirmBox = document.createElement('div');
+        confirmBox.className = 'checkbox-choices tailor-confirm';
+        const lead = document.createElement('p');
+        lead.className = 'note';
+        lead.textContent = 'Left out. Tick only what is true for you:';
+        confirmBox.append(lead);
+        for (const x of claims) {
+          const l = document.createElement('label'),
+            c = document.createElement('input');
+          c.type = 'checkbox';
+          c.value = x;
+          l.append(c, ' ' + x);
+          confirmBox.append(l);
+        }
+        const add = document.createElement('button');
+        add.className = 'secondary';
+        add.textContent = 'Add ticked to my verified knowledge and rewrite';
+        add.onclick = guard(async (signal) => {
+          const ticked = [...confirmBox.querySelectorAll('input:checked')].map((c) => 'Confirmed ' + c.value);
+          if (!ticked.length) throw Error('Tick at least one item first');
+          for (const k of ticked) if (!memory.knowledge.includes(k) && memory.knowledge.length < 200) memory.knowledge.push(k);
+          await saveMemory();
+          showMemory();
+          tailored = null;
+          await generate(false, signal);
+        }, true);
+        confirmBox.append(add);
+        box.append(confirmBox);
+      }
     }
     if (!f.existing && !f.manual) {
       const promptButton = document.createElement('button');
