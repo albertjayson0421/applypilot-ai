@@ -401,26 +401,27 @@ function resumePdf(data, id, reference = null) {
         { t: data.languages.join(', '), f: 'R', s: 9.5, c: PDF_BODY },
       ]);
   }
-  if (reference && data.coverLetter) {
-    section('Cover Letter Example');
-    for (const p of data.coverLetter.split(/\n\s*\n/)) d.para(pdfRich(p.replace(/\n/g, ' '), 9.5, PDF_BODY), { after: 6 });
-  }
   return d.bytes();
 }
 
 // Builds the read-only reference example. Nothing is removed; what the profile does not show is listed on the first page.
-function buildReference(raw, profile, knowledge) {
+function buildReference(raw, profile, knowledge, now = new Date()) {
   const data = parseTailored(raw);
   const { removed, figures, check } = enforceFacts(data, profile, knowledge);
   if (!data.experience.length && !data.summary) throw Error('Reference: the model returned no usable example');
   const missing = [...removed, ...check, ...(figures.length ? ['figures ' + figures.join(', ')] : [])];
   const banner = 'REFERENCE EXAMPLE - NOT FOR SUBMISSION - contains content that is not in your profile';
-  const file = tailorRecord('REFERENCE_EXAMPLE_not_for_submission.pdf', resumePdf(data, tailorIdentity(profile.info || ''), { banner, missing }));
-  return { file, missing };
+  const id = tailorIdentity(profile.info || '');
+  const date = now.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+  return {
+    file: tailorRecord('REFERENCE_EXAMPLE_resume_not_for_submission.pdf', resumePdf(data, id, { banner, missing })),
+    cover: data.coverLetter ? tailorRecord('REFERENCE_EXAMPLE_cover_letter_not_for_submission.pdf', coverPdf(data, id, date, banner)) : null,
+    missing,
+  };
 }
 
-function coverPdf(data, id, date) {
-  const d = pdfBuilder((id.name || 'Cover letter') + ' - Cover Letter');
+function coverPdf(data, id, date, banner = '') {
+  const d = pdfBuilder((id.name || 'Cover letter') + ' - Cover Letter', banner);
   d.para([{ t: id.name || '', f: 'B', s: 16, c: PDF_NAVY }], { lead: 1.2 });
   const contact = [id.email, id.phone, id.address].filter(Boolean).join('  |  ');
   if (contact) d.para([{ t: contact, f: 'R', s: 9, c: PDF_GREY }], { lead: 1.6 });

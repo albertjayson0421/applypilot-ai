@@ -3900,27 +3900,31 @@ function render() {
       view.onclick = () => openAttachment(tailoredFor(f));
       box.append(view);
       if (isResumeField(f)) {
-        // Read-only example written to the prompt file without the profile limit. One AI request on first click; never attached.
-        const example = document.createElement('button');
-        example.className = 'secondary';
-        example.textContent = 'View reference example (not for submission)';
-        example.title = 'Shows what a strong application for this job looks like. Marked on every page and never attached to the form.';
-        example.onclick = guard(async (signal) => {
-          if (!tailored || !tailorConfig.prompt) throw Error('The tailored files are no longer in memory. Click Generate answers first.');
-          if (!tailored.reference) {
-            status('Generating reference example…');
-            const { profile = {}, settings = {} } = await chrome.storage.local.get(['profile', 'settings']);
-            const knowledge = (memory.knowledge || []).filter((x) => typeof x === 'string');
-            const raw = await ai(tailorMessages(tailorConfig.prompt.text, profile, knowledge, tailored.jd, true), settings, signal, {
-              tokens: 8000,
-              timeout: 180000,
-            });
-            tailored.reference = buildReference(raw, profile, knowledge).file;
-          }
-          openAttachment(tailored.reference);
-          status('Reference example opened in a new tab. It is for reading only and is not attached to the form.');
-        }, true);
-        box.append(example);
+        // Read-only examples written to the prompt file without the profile limit. One AI request serves both; never attached.
+        for (const kind of ['resume', 'cover letter']) {
+          const example = document.createElement('button');
+          example.className = 'secondary';
+          example.textContent = 'View reference ' + kind + ' (not for submission)';
+          example.title = 'Shows what a strong ' + kind + ' for this job looks like. Marked on every page and never attached to the form.';
+          example.onclick = guard(async (signal) => {
+            if (!tailored || !tailorConfig.prompt) throw Error('The tailored files are no longer in memory. Click Generate answers first.');
+            if (!tailored.reference) {
+              status('Generating reference example…');
+              const { profile = {}, settings = {} } = await chrome.storage.local.get(['profile', 'settings']);
+              const knowledge = (memory.knowledge || []).filter((x) => typeof x === 'string');
+              const raw = await ai(tailorMessages(tailorConfig.prompt.text, profile, knowledge, tailored.jd, true), settings, signal, {
+                tokens: 8000,
+                timeout: 180000,
+              });
+              tailored.reference = buildReference(raw, profile, knowledge);
+            }
+            const file = kind === 'resume' ? tailored.reference.file : tailored.reference.cover;
+            if (!file) throw Error('The model wrote no cover letter in the reference example.');
+            openAttachment(file);
+            status('Reference ' + kind + ' opened in a new tab. It is for reading only and is not attached to the form.');
+          }, true);
+          box.append(example);
+        }
       }
       // Review step: left-out skills, certifications and languages that the user really has can be confirmed here.
       const claims = isResumeField(f) ? tailored.removed.filter((x) => /^(skill|certification|language): /.test(x)) : [];
