@@ -182,3 +182,7 @@ Development tests moved out of the extension folder to `../ApplyPilot-tests`; th
 ## v0.4.62
 - The "Need attention" counter in the status bar is now clickable: it scrolls to the next question that needs attention, highlights it, and shows "Needs attention 2 of 5: <question>". Click again for the next one. It clears any question search/filter first so the card is visible.
 - "Fill sensitive questions too" is now on by default: sensitive questions (gender, nationality, ethnicity, veteran, disability, consent) get suggested answers and are included in Approve all and filling. Turn it off in Settings → Preferences to go back to individual approval. Final submission is still always manual.
+
+## v0.4.63
+- "Generate & Fill verified fields" is now "Generate & Fill all answers": one click generates answers, approves every answer (sensitive questions included while "Fill sensitive questions too" is on) and fills the form. Uploads without a saved resume are not touched, and nothing is submitted.
+- New setting, on by default: Settings → Preferences → 'One-click "Generate & Fill" fills all answers, including AI drafts'. Turn it off to get the old behaviour (only exact saved profile matches are filled; AI drafts wait for review).
