@@ -1518,6 +1518,24 @@ async function pageAgent(mode, ...agentArgs) {
           continue;
         }
       }
+      // A lone checkbox under a statement ("I certify that … [ ] I acknowledge."): the statement is the question.
+      if (type === 'checkbox' && group.length === 1) {
+        const own = String(question).replace(/\s+/g, ' ').trim();
+        for (let b = el.parentElement, d = 0; b && d < 3; b = b.parentElement, d++) {
+          if (b.querySelectorAll('input:not([type=hidden]),select,textarea').length > 1) break;
+          const l = [...b.children].find((c) => /^(?:LABEL|LEGEND)$/.test(c.tagName) && !c.contains(el) && c.htmlFor !== el.id);
+          const t = l
+            ? String(l.innerText || l.textContent || '')
+                .replace(/\s+/g, ' ')
+                .trim()
+            : '';
+          if (t.length > own.length && !t.includes(own)) {
+            // The statement's required mark moves to the end, where the scan reads it.
+            question = /\*$/.test(t) ? t.replace(/\s*\*$/, '') + ' — ' + own + '*' : t + ' — ' + own;
+            break;
+          }
+        }
+      }
       const star = /^\s*\*\s*\S/.test(String(question));
       question =
         String(question)
@@ -3749,7 +3767,7 @@ function availabilityDate(f, info) {
     !f.datePicker ||
     f.existing ||
     f.manual ||
-    !/date available|available (?:start )?date|availability date|(?:earliest|preferred|desired|possible|expected|target|available|anticipated) start(?:ing)? date|when can you start|available to start|date (?:you|i) can start/i.test(
+    !/date available|available (?:start )?date|availability date|(?:earliest|preferred|desired|possible|expected|target|available|anticipated) start(?:ing)? date|when can you start|how soon can you (?:start|join)|when (?:could|would) you (?:be able to )?start|available to start|date (?:you|i) can start/i.test(
       f.question,
     ) ||
     /birth|graduat|expir|issued/i.test(f.question)
@@ -3856,7 +3874,9 @@ function render() {
                 ? 'Saved ' + (isCoverField(f) ? 'cover letter' : 'resume') + ' attachment; approve to fill.'
                 : isCoverField(f)
                   ? 'Attach file manually or save a cover letter file in Profile.'
-                  : 'Attach file manually or save a resume in Profile.'
+                  : isResumeField(f)
+                    ? 'Attach file manually or save a resume in Profile.'
+                    : 'Attach this file on the site yourself. ApplyPilot only attaches your resume and cover letter.'
           : confirmable(f)
             ? groupDraftable(f)
               ? 'Review suggested choices and individually approve.'
@@ -3871,7 +3891,7 @@ function render() {
             ? 'Existing value on the site. To change it, edit the answer here and tick Approve for filling.'
             : 'Existing value preserved'
         : a.note || '';
-    if (f.manual && a.note) note.textContent += ' ' + a.note;
+    if (f.manual && a.note) note.textContent = (note.textContent + ' ' + a.note).trim();
     box.append(note);
     if (f.type === 'file' && tailoredFor(f) && a.tailored) {
       const view = document.createElement('button');
@@ -3886,6 +3906,7 @@ function render() {
         example.textContent = 'View reference example (not for submission)';
         example.title = 'Shows what a strong application for this job looks like. Marked on every page and never attached to the form.';
         example.onclick = guard(async (signal) => {
+          if (!tailored || !tailorConfig.prompt) throw Error('The tailored files are no longer in memory. Click Generate answers first.');
           if (!tailored.reference) {
             status('Generating reference example…');
             const { profile = {}, settings = {} } = await chrome.storage.local.get(['profile', 'settings']);
@@ -5131,7 +5152,12 @@ function normalizeAnswer(a, f) {
   }
   if ((f.datePicker || f.type === 'date') && v) {
     const d = formatDate(v, f.dateFormat);
-    if (!d) return { value: '', note: 'AI date ' + v + ' not recognised; enter as ' + (f.dateFormat || 'YYYY-MM-DD') + '.' };
+    if (!d) {
+      // "Immediately" or "2 weeks" drafted for a start-date box becomes a date, like the same words saved in Profile.
+      const ad = availabilityDate(f, 'Availability: ' + v.split('\n')[0]);
+      if (ad) return { value: ad.value, note: ad.note.replace('Your Profile says', 'The draft says') };
+      return { value: '', note: 'AI date ' + v + ' not recognised; enter as ' + (f.dateFormat || 'YYYY-MM-DD') + '.' };
+    }
     v = d;
   }
   if (f.maxLength && v.length > f.maxLength) return { note: 'Draft exceeds field limit; shorten before entering.', value: '' };
@@ -5776,6 +5802,18 @@ async function saveTailor() {
   await chrome.storage.local.set({ tailor: tailorConfig });
   tailored = null;
   showTailor();
+  // Cards that showed the tailored files go back to the saved files.
+  let changed = false;
+  answers.forEach((a, i) => {
+    if (a?.tailored) {
+      answers[i] = {};
+      changed = true;
+    }
+  });
+  if (changed) {
+    seedResume();
+    render();
+  }
 }
 $('tailorOn').onchange = async () => {
   tailorConfig.on = $('tailorOn').checked;
