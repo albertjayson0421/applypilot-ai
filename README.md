@@ -233,3 +233,6 @@ Development tests moved out of the extension folder to `../ApplyPilot-tests`; th
 
 ## v0.4.76
 - Help tab updated for v0.4.65 to v0.4.75: one-click Generate & Fill, card badges, replacing values already on the website, the new "Submit — sending the application" section (block rules, Submit anyway, confirmation and automatic clearing), and troubleshooting entries for "Skipped existing value", "Rescan current page" and blocked or unconfirmed submits.
+
+## v0.4.77
+- Follow-up questions that a site adds while the form is being filled (for example Greenhouse shows "Please identify your race" after "Are you Hispanic/Latino? No") are picked up without a manual rescan. After each fill the panel checks the page again; new questions get their own cards and are drafted (saved answers first, AI only for the new questions). Generate & Fill all answers also approves and fills them, for up to three rounds. After Fill approved answers they are drafted and wait for your approval; the status names them.
