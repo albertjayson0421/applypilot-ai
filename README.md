@@ -245,3 +245,10 @@ Development tests moved out of the extension folder to `../ApplyPilot-tests`; th
 - A value already shown in a custom dropdown can be replaced (edit the answer, tick Approve). A Country dropdown whose site default differs from the Profile country proposes the Profile country.
 - "Date available" style date fields are filled from the Profile availability / notice period ("Immediately" = today).
 - Checkbox lists whose inputs have numbered names (JazzHR `resumator-checkbox-123-1`, `-2`, …) are grouped under their question. Before, each option was its own card named "None" or "Others", and identical names in two lists gave "Field identity ambiguous; rescan".
+
+### v0.4.79
+- Dropdown fill waits (up to about 6 s) for an option list that is still loading on the site. BambooHR loads its Country list with a separate request; a fill that started first found an empty list and reported "No unique matching dropdown option" for Country and State. A list that never arrives now reports "Dropdown has no options yet" and is retried once.
+- Country is filled before the other fields, because State / Province usually depends on it.
+- The dropdown "control" lookup no longer mistakes a field wrapper such as `MuiFormControl-root` for the clickable control.
+- "Date available": more Profile wordings (`Available to start:`, `Start date:`, "one month", "available to start immediately"); several lines are accepted when they give the same date.
+- Checkbox lists that already have ticks on the site, or were just filled, can be changed: edit the ticks on the card, tick Approve for filling, fill again. Before, the ticks could be changed after a fill but Approve answered "This field already has this value on the site".
