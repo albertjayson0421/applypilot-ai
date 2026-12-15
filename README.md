@@ -163,3 +163,9 @@ Development tests moved out of the extension folder to `../ApplyPilot-tests`; th
 
 ## v0.4.58
 - Stop button now also works while filling ("Fill approved answers" and the fill step of "Generate & Fill"). It stops after the field being filled, leaves the remaining answers approved, and the status shows how many are left. Press "Fill approved answers" again to continue. Stop already worked for answer generation and Job Finder searches.
+
+## v0.4.59
+- Answer memory: when an approved answer is filled successfully, it is saved on this computer (Knowledge → Saved answers) and reused the next time the same question appears, on any site, with no AI call. Matching ignores case, punctuation and required markers. Choices are saved by option label, so they map onto another form's option list.
+- Not saved: uploads, date pickers and job-specific questions ("Why do you want to work here?", cover letters, "anything else"). Those still get a fresh AI draft.
+- Reused answers follow the normal approval rules; sensitive questions are prefilled but still need individual approval unless "Fill sensitive questions too" is on.
+- Controlled by the existing Settings toggle, now named "Remember the answers I fill and reuse them for the same question". Saved answers can be searched and deleted in Knowledge, and are included in Export / Import.
