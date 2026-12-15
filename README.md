@@ -309,3 +309,7 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - **Placeholder taken for a value (Himalayas):** a dropdown showing "Choose one", or any text the site marks with `data-placeholder`, was treated as already filled and got no answer. It is now empty.
 - **Native date boxes (Himalayas "Date of Graduation": "Check validation"):** a browser date box only accepts YYYY-MM-DD. The AI is now asked for that format and the answer is converted before typing; a date without a day is reported as "Date not recognised" instead of being typed.
 - Known limits: UKG and Himalayas were not run live (sign-in needed); they are covered by tests that copy their markup. A field's name changes when it gains a block name or number, so a saved answer for the old name is not reused. Zoho's hidden "Choose skill proficiency" pop-up is still scanned.
+
+### v0.4.88
+- Maintenance only, no behaviour change. `scanPage` now exists once: the scanner and the filler live inside one injected function, `pageAgent`, instead of the scanner being copied into `fillPage`. `panel.js` went from 245 KB to 196 KB before formatting.
+- `panel.js` is formatted one statement per line (Prettier, single quotes, width 140). The minified code before and after formatting is byte-identical.
