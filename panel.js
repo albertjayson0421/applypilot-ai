@@ -650,7 +650,7 @@ let e=els[0];if(a.type==='file'){
    const choices=[...root.querySelectorAll('a,button,[role=button]')].filter(x=>x.control!==e&&x.getAttribute('for')!==e.id&&x.getClientRects().length&&!x.disabled&&x.getAttribute('aria-disabled')!=='true'&&x.type!=='submit'&&/^(?:attach|upload|choose|select|browse) (?:a |your )?(?:resume|résumé|cv|curriculum vitae)(?: file)?$/i.test(uploadLabel(x)));
    if(choices.length===1){trigger=choices[0];break;}if(choices.length>1)break;
   }
-  if(trigger){trigger.click();for(let n=0;n<20;n++){await wait(100);if(!e.isConnected){await refresh();e=locate(a.id)[0];}if(e?.getClientRects().length)break;}if(!e||e.type!=='file'||e.disabled||!e.getClientRects().length)return 'Resume upload mode not activated; open Attach resume manually';if(e.files?.length)return 'Skipped existing file';}
+  if(trigger){/* A link that only opens the file picker of this same hidden input (styled drop zone) is not a mode switch: cancel the picker and attach to the input directly. */let picker=false;const input=e,stop=ev=>{picker=true;ev.preventDefault();};input.addEventListener('click',stop,true);trigger.click();for(let n=0;n<20&&!picker;n++){await wait(100);if(!e.isConnected){await refresh();e=locate(a.id)[0];}if(e?.getClientRects().length)break;}input.removeEventListener('click',stop,true);if(!e||e.type!=='file'||e.disabled||!picker&&!e.getClientRects().length)return 'Resume upload mode not activated; open Attach resume manually';if(e.files?.length)return 'Skipped existing file';}
  }
 
  const r=a.attachment;const ext='.'+r.name.split('.').pop().toLowerCase();const accept=(e.accept||'').toLowerCase().split(',').map(x=>x.trim()).filter(Boolean);

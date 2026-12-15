@@ -281,3 +281,9 @@ Teamtailor career sites (checked on a live Teamtailor form in headless Chrome; n
 - A trigger that repeats its placeholder for screen readers ("Select an option Select an option") is read as empty, not as an existing answer.
 - Plain action menus (Share, settings) are still ignored.
 - Known: the question text of this dropdown includes its help text, and it is listed after the other fields.
+
+### v0.4.84
+Resume upload boxes whose link only opens the file picker (Zoho Recruit "Autofill Application"; checked on the live form in headless Chrome with a dummy PDF, nothing submitted):
+- A link such as "Upload your resume" inside a drop zone was treated as an upload-mode switch. ApplyPilot clicked it, waited for the hidden file input to become visible, and gave up with "Resume upload mode not activated; open Attach resume manually". Now, when the click only opens the file picker of that same input, the picker is cancelled and the file is attached to the input directly.
+- A real mode link (one that reveals the upload input) works as before, and a link that reveals nothing still reports the problem.
+- On Zoho the site then parses the resume, fills its own fields and attaches the file to the Resume field; the later Resume card reports the existing file.
