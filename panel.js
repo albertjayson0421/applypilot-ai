@@ -15,6 +15,27 @@ function changeSummary(){const counts={new:0,updated:0,pending:0,attention:0,sto
 let memory={facts:{},knowledge:[],answers:{}}, draftJD=null;
 const dismissedLearning=new Set();
 let busy=false, generation=null; const guard=(fn,canStop=false)=>async()=>{if(busy)return;busy=true; $('spinner').hidden=false; document.querySelectorAll('button').forEach(b=>b.disabled=true);if(canStop){generation=new AbortController();$('stop').hidden=false;$('stop').disabled=false;}try{status('Working…');await fn(generation?.signal); }catch(e){status(e.message)}finally{generation=null;$('stop').hidden=true;busy=false;$('spinner').hidden=true;document.querySelectorAll('button').forEach(b=>b.disabled=false);counter();}};
+// Finds the application's final submit control in the page. It clicks only when click===true, which only the panel's confirmed Submit button passes.
+async function submitPage(click){
+ const text=b=>String(b.innerText||b.value||b.getAttribute('aria-label')||b.textContent||'').replace(/\s+/g,' ').trim().replace(/[\s→»›>]+$/,'');
+ const visible=b=>b.getClientRects().length>0;
+ const final=/^(?:submit(?: (?:my |your |the )?application(?: form)?| (?:and|&) (?:finish|apply)| form)?|apply(?: now| for (?:this|the) (?:job|position|role))?|send(?: (?:my |your |the )?application)?|(?:complete|finish|confirm)(?: (?:my |your |the )?application)?)$/i;
+ const step=/^(?:next|continue|save (?:and|&) continue|next step|proceed|review)\b/i;
+ const all=[...document.querySelectorAll('button,input[type=submit],input[type=button],[role=button]')].filter(visible);
+ const forms=new Set([...document.querySelectorAll('[data-applypilot]')].map(e=>e.closest('form')).filter(Boolean));
+ let c=all.filter(b=>final.test(text(b)));c=c.filter(b=>!c.some(o=>o!==b&&b.contains(o)));
+ const inForm=c.filter(b=>forms.has(b.form||b.closest('form')));if(inForm.length)c=inForm;
+ if(c.length>1){const typed=c.filter(b=>String(b.getAttribute('type')||'').toLowerCase()==='submit');if(typed.length===1)c=typed;}
+ if(!c.length){const s=all.find(b=>step.test(text(b)));return {found:false,step:s?text(s):''};}
+ if(c.length>1)return {found:false,ambiguous:c.map(text)};
+ const b=c[0],label=text(b),disabled=!!b.disabled||b.getAttribute('aria-disabled')==='true';
+ const invalid=()=>new Set([...document.querySelectorAll('[aria-invalid=true],input:invalid,textarea:invalid,select:invalid')].filter(e=>visible(e)||Array.from(e.labels||[]).some(visible))).size;
+ if(!click)return {found:true,label,disabled,invalid:invalid()};
+ if(disabled)return {found:true,label,disabled:true};
+ b.scrollIntoView({block:'center'});b.click();await new Promise(r=>setTimeout(r,2500));
+ const alert=[...document.querySelectorAll('[role=alert],[aria-live=assertive]')].filter(visible).map(e=>String(e.innerText||e.textContent||'').replace(/\s+/g,' ').trim()).find(t=>t.length>2)||'';
+ return {found:true,label,clicked:true,invalid:invalid(),still:b.isConnected&&visible(b),alert:alert.slice(0,200)};
+}
 async function tab(){const [t]=await chrome.tabs.query({active:true,lastFocusedWindow:true});if(t?.id==null||!/^https?:/.test(t.url||''))throw Error('Select a normal HTTP or HTTPS job website in Chrome first.');return t;}
 async function run(t,func,args=[],frameId){const origin=new URL(t.url).origin+'/*';const exec=async()=>{try{return (await chrome.scripting.executeScript({target:{tabId:t.id,...(frameId?{frameIds:[frameId]}:{})},func,args}))[0].result;}catch(e){if(frameId&&/no frame|frame.{0,20}(removed|not found)/i.test(e.message))throw Error('Embedded form reloaded or removed; scan form again');if(frameId&&/permission|access|host/i.test(e.message))throw Error('Embedded form access required. Click Grant embedded form access, then scan again.');throw e;}};if(!await chrome.permissions.contains({origins:[origin]})){try{return await exec();}catch(e){if(!/permission|access|host/i.test(e.message))throw e;throw Error('Site access required. Click Grant site access, approve the permission, then scan again.');}}return await exec();}
 // Embedded application forms (iframes): a cheap probe finds frames with form controls; only those are fully scanned and the frame with most fields wins.
@@ -654,6 +675,16 @@ $('clearall').onclick=guard(async()=>{
   fields=[];answers=[];changes.clear();target=null;questionPrompts.clear();$('jobPrompt').value='';
   render();
   status('All application data cleared. Ready for a new job.');
+});
+$('submitapp').onclick=guard(async()=>{const t=await tab();if(!target||t.id!==target.id||t.url!==target.url||!fields.length)throw Error('Scan form first, then review the filled form before submitting.');
+ const info=await run(t,submitPage,[false],target.frameId);
+ if(!info?.found)throw Error(info?.ambiguous?'More than one possible submit button ('+info.ambiguous.join(', ')+'). Nothing was clicked; submit on the website yourself.':info?.step?'No final submit button on this page. The site shows "'+info.step+'", so this looks like a multi-step form: continue on the website, then scan again.':'No submit button found. Nothing was clicked; submit on the website yourself.');
+ if(info.disabled)throw Error('The site\'s "'+info.label+'" button is disabled. Complete the required fields or the verification (captcha) on the website first. Nothing was clicked.');
+ const open=attentionCards().length;const warn=[info.invalid?info.invalid+' field(s) on the website look empty or invalid':'',open?open+' question(s) in this panel still need attention':''].filter(Boolean);
+ if(!confirm('Submit this application now by clicking "'+info.label+'" on the website?\n\n'+(warn.length?'Warning: '+warn.join('; ')+'.\n\n':'')+'This cannot be undone. Continue only if you have reviewed the filled form.')){status('Submit cancelled. Nothing was submitted.');return;}
+ let r=null;try{r=await run(t,submitPage,[true],target.frameId);}catch{}
+ if(!r?.clicked){status(r?.disabled?'The site\'s "'+info.label+'" button became disabled. Nothing was clicked.':'Clicked "'+info.label+'". The page changed, so the result could not be read: check the website for the confirmation.');return;}
+ status(r.still&&(r.invalid||r.alert)?'Clicked "'+r.label+'", but the website still shows the form'+(r.invalid?' with '+r.invalid+' field(s) to fix':'')+(r.alert?' ("'+r.alert+'")':'')+'. Submission not confirmed: fix them on the website and submit again.':'Clicked "'+r.label+'". Check the website for the confirmation message.');
 });
 $('scan').onclick=guard(async()=>{const t=await tab();const same=target?.id===t.id&&target?.url===t.url;const old=fields, drafts=answers, marks=changes, prompts=new Map(questionPrompts);target=t;const found=await scanForm(t);const r=found.result;target.frameId=found.frameId;target.frameUrl=r.url;if(!found.frameId)target.url=r.url;showFrameActions();fields=r.fields;answers=[];changes=new Map();questionPrompts.clear();const key=f=>JSON.stringify([f.question.trim().toLowerCase(),f.type,f.options]);if(same)fields.forEach((f,i)=>{const matches=old.map((x,j)=>key(x)===key(f)?j:-1).filter(j=>j>=0);if(matches.length===1&&fields.filter(x=>key(x)===key(f)).length===1){const j=matches[0];answers[i]=drafts[j]||{};if(marks.has(j))changes.set(i,marks.get(j));if(prompts.has(old[j].id))questionPrompts.set(f.id,prompts.get(old[j].id));}});seedResume(!!(await chrome.storage.local.get('settings')).settings?.autoApprove);render();status(fields.length+' fields detected'+(found.frameId?' in embedded form ('+new URL(r.url).hostname+')':'')+(blockedFrames.length&&fields.length<3?' · Form may be in an embedded frame from '+new URL(blockedFrames[0]).hostname+'; click Grant embedded form access, then scan again.':''));});
 function applyQuestionFilter(){const query=$('questionSearch').value.trim().toLowerCase().split(/\s+/).filter(Boolean),filter=$('questionFilter').value;let shown=0;const cards=$('fields').children;fields.forEach((f,i)=>{const card=cards[i];if(!card)return;const input=$('answer'+i),value=input?.value||'',approved=!!$('approve'+i)?.checked,change=changes.get(i),selected=input?.selectedOptions?.[0]?.textContent||'';const hay=[f.question,value,selected,f.type].join(' ').toLowerCase();const match=query.every(term=>hay.includes(term));const state=filter==='all'||(filter==='changed'&&['new','updated'].includes(change))||(filter==='pending'&&change==='pending')||(filter==='attention'&&change==='attention')||(filter==='unanswered'&&(!value||value==='[]')&&!f.existing)||(filter==='ready'&&!!value&&value!=='[]'&&!approved&&!f.existing&&!$('approve'+i)?.disabled)||(filter==='approved'&&approved)||(filter==='existing'&&f.existing);card.hidden=!(match&&state);if(!card.hidden)shown++;});$('questionCount').textContent=`Showing ${shown} of ${fields.length} questions`;$('questionEmpty').hidden=shown!==0||fields.length===0;}
