@@ -274,3 +274,10 @@ Zoho Recruit and similar forms built from custom components (checked on a live Z
 - Radio buttons and checkboxes inside a hidden pop-up (Zoho "Choose skill proficiency") are no longer scanned as a question.
 - Uploads described as "resumes" / "CVs" (plural) are recognised as resume uploads.
 - Not changed: the Country box on this form held "Philippines +63". That text came from Saved answers (an option label saved on another site), not from the scan. Edit or delete it in Knowledge → Saved answers.
+
+### v0.4.83
+Teamtailor career sites (checked on a live Teamtailor form in headless Chrome; nothing submitted):
+- A dropdown built as a button that opens a menu of single-choice items (`role=menu` with `role=menuitemradio`) is now scanned and filled like any other dropdown. Fixes the required "How did you hear about us?" question missing from the panel. The pick is confirmed through `aria-checked`, the menu is closed afterwards, and a rescan shows the chosen option as the existing value.
+- A trigger that repeats its placeholder for screen readers ("Select an option Select an option") is read as empty, not as an existing answer.
+- Plain action menus (Share, settings) are still ignored.
+- Known: the question text of this dropdown includes its help text, and it is listed after the other fields.
