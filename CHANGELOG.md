@@ -352,3 +352,7 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - A draft such as "Immediately" or "2 weeks" for a start-date calendar box becomes a date; "How soon can you start?" is recognised as a start-date question.
 - Upload fields that are not a resume or cover letter (screenshots, certificates) no longer say "save a resume in Profile".
 - Tests: `tailor.test.js`, `statement-checkbox.test.js`.
+
+### v0.4.95
+- The reference example is now two PDFs, opened by "View reference resume" and "View reference cover letter" on the resume card. Both come from one AI request and both carry the "not for submission" line on every page.
+- Tests: `tailor.test.js` updated.
