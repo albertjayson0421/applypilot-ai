@@ -255,3 +255,12 @@ Development tests moved out of the extension folder to `../ApplyPilot-tests`; th
 
 ### v0.4.80
 - Submit: a link styled as a button is now recognised as the site's submit button (JazzHR / applytojob.com uses `<a href="#">Submit Application</a>`). Before, only real buttons were looked at, so the panel said "No submit button found". A link counts only when it does not lead to another page (no address, `#` or `javascript:`), so an "Apply now" link to a different page is never clicked. A link button marked with the class `disabled` is treated as disabled.
+
+### v0.4.81
+- Shadow DOM forms: sites built from web components (SmartRecruiters "Easy apply", and other component-based career pages) keep every input, label and button inside shadow roots. The scan saw none of them: on SmartRecruiters it found one field, the hidden profile photo upload. Scanning, filling, checking and "Submit application" now look inside shadow roots too (open ones, and closed ones where Chrome allows it for extensions).
+- Field names inside components: taken from the label inside the component, or from the component's own `label` / `aria-label` attribute; `required` on the component marks the field required. Text passed through slots (section titles such as "Resume *", button text such as "Submit") is read.
+- Typed values are sent with events that cross the shadow boundary, so the website's own code notices them.
+- An image upload named "Upload profile image" keeps that name instead of borrowing unrelated nearby text ("Fields marked with * are required.").
+- Report problem now includes the content of shadow roots (cleaned and redacted like the rest), so a report from such a site shows the real fields.
+- Pages without shadow roots behave exactly as before. The website's own scripts are not affected: the change lives only in the extension's isolated script world.
+- Tested on a local page that imitates the SmartRecruiters component structure, in jsdom and in headless Chrome. Not tested on the live SmartRecruiters form: it shows automated browsers an error page. Its City search box and phone country picker are custom widgets inside shadow roots and may still need work.
