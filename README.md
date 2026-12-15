@@ -154,3 +154,9 @@ Development tests moved out of the extension folder to `../ApplyPilot-tests`; th
 
 ## v0.4.56
 - New setting: Settings → Preferences → "Fill sensitive questions too (gender, ethnicity, veteran, disability, consent, work authorization)". Off by default (unchanged behaviour: these cards stay manual). When on, sensitive cards get suggested answers, can be edited, are included in Approve all and are filled like other fields. Uploads and video answers stay manual. Nothing is submitted automatically; check these answers before you submit.
+
+## v0.4.57
+- Sensitive text questions (for example "By indicating your full name, you confirm…") could not be typed in: the card was read-only with "Manual confirmation required". Every sensitive card except file uploads can now be typed in or chosen and individually approved, even with "Fill sensitive questions too" off. With the setting off these cards are still not AI-drafted and not included in Approve all.
+- A leading "*" required marker is removed from questions ("*First name" → "First name"); the field is still marked required.
+- Upload labels built from aria-labelledby drop generic button text ("Resume Choose file" → "Resume").
+- If the page reloads or navigates during filling and the result is lost, the panel shows a clear message instead of "Cannot read properties of null".
