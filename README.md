@@ -264,3 +264,13 @@ Development tests moved out of the extension folder to `../ApplyPilot-tests`; th
 - Report problem now includes the content of shadow roots (cleaned and redacted like the rest), so a report from such a site shows the real fields.
 - Pages without shadow roots behave exactly as before. The website's own scripts are not affected: the change lives only in the extension's isolated script world.
 - Tested on a local page that imitates the SmartRecruiters component structure, in jsdom and in headless Chrome. Not tested on the live SmartRecruiters form: it shows automated browsers an error page. Its City search box and phone country picker are custom widgets inside shadow roots and may still need work.
+
+### v0.4.82
+Zoho Recruit and similar forms built from custom components (checked on a live Zoho Recruit form in headless Chrome with test data; nothing submitted):
+- Field names: a field inside a custom component is named from the component's own label attribute (`label`, `aria-label`, `cx-prop-label`…) when the component holds only that field. Fixes the Salutation dropdown shown as a second "First Name", and Zip/Postal Code, City, State/Province, Mobile, Skill Set and X (formerly Twitter) shown as "inputId", "rec-form_…", "Search and add skills" and "@". A required star on the row label is kept.
+- "-None-" in a dropdown is a placeholder, not an existing answer, so Salutation and Current Job Title are no longer "Existing value on the site".
+- Phone: a picker that shows only a dial code, e.g. "(+60)", beside a plain text box is treated as one phone field (no "Unlabeled field" card). Filling `+63 912 345 6789` switches the picker to +63 and leaves the national number in the box.
+- Text boxes with suggestions (Zip, City, State): the suggestion list of the field itself is read (not another field's list). When no single suggestion matches, the answer stays as typed text if the website keeps it, instead of "No unique matching dropdown option". A box that clears itself still reports the problem.
+- Radio buttons and checkboxes inside a hidden pop-up (Zoho "Choose skill proficiency") are no longer scanned as a question.
+- Uploads described as "resumes" / "CVs" (plural) are recognised as resume uploads.
+- Not changed: the Country box on this form held "Philippines +63". That text came from Saved answers (an option label saved on another site), not from the scan. Edit or delete it in Knowledge → Saved answers.
