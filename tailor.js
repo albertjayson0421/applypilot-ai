@@ -46,6 +46,24 @@ function tailorMessages(promptText, profile, knowledge, jd, reference = false) {
   ];
 }
 
+function tailorFirstObject(text) {
+  const a = text.indexOf('{');
+  if (a < 0) return '';
+  let depth = 0,
+    str = false,
+    esc = false;
+  for (let i = a; i < text.length; i++) {
+    const c = text[i];
+    if (str) {
+      if (esc) esc = false;
+      else if (c === '\\') esc = true;
+      else if (c === '"') str = false;
+    } else if (c === '"') str = true;
+    else if (c === '{') depth++;
+    else if (c === '}' && --depth === 0) return text.slice(a, i + 1);
+  }
+  return '';
+}
 function parseTailored(raw) {
   let data;
   const text = String(raw)
@@ -54,10 +72,14 @@ function parseTailored(raw) {
   try {
     data = JSON.parse(text);
   } catch {
-    const a = text.indexOf('{'),
-      b = text.lastIndexOf('}');
-    if (a < 0 || b <= a) throw Error('Tailoring: the model did not return JSON');
-    data = JSON.parse(text.slice(a, b + 1));
+    // Models sometimes add a comment or a second object after the answer: take the first complete object.
+    const first = tailorFirstObject(text);
+    if (!first) throw Error('Tailoring: the model did not return JSON');
+    try {
+      data = JSON.parse(first);
+    } catch {
+      throw Error('Tailoring: the model returned broken JSON; click again to retry');
+    }
   }
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error('Tailoring: unexpected answer from the model');
   const str = (x) => (typeof x === 'string' ? x.trim() : '');

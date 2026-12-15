@@ -344,3 +344,11 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 ### v0.4.93
 - New: "View reference example (not for submission)" on the tailored resume card. One AI request on first click writes an example resume and cover letter to the prompt file without the profile limit and opens it in a tab. Every page carries a red "REFERENCE EXAMPLE - NOT FOR SUBMISSION" line, the first lines list what the profile does not show, and the file is never attached to a form or offered as an attachment.
 - Tests: `tailor.test.js` extended.
+
+### v0.4.94
+- Tailoring: a model answer with text or a second object after the JSON is read (first complete object) instead of failing with "Unexpected non-whitespace character after JSON".
+- "View reference example" no longer fails with "Cannot read properties of null" when the tailored files are gone from memory; it says to click Generate answers. Changing the switch or prompt file puts the cards back on the saved files.
+- A lone checkbox under a statement (JazzHR "I certify that … [ ] I acknowledge.") is named by the statement, not only by "I acknowledge."
+- A draft such as "Immediately" or "2 weeks" for a start-date calendar box becomes a date; "How soon can you start?" is recognised as a start-date question.
+- Upload fields that are not a resume or cover letter (screenshots, certificates) no longer say "save a resume in Profile".
+- Tests: `tailor.test.js`, `statement-checkbox.test.js`.
