@@ -140,3 +140,7 @@ Development tests moved out of the extension folder to `../ApplyPilot-tests`; th
 - One web search is limited to application-system sites, where the original form usually lives. An "Apply" link found on the current page ranks high.
 - If the AI is unavailable, the evidence-based ranking is still shown. Rows not checked by AI say "not AI-checked".
 - Not live-tested with real API keys in this release: verified with mocked search/AI responses only.
+
+## v0.4.53
+- A phone box that the site pre-fills with only a dial code (e.g. Recruitee shows "+972" or "+31" from your location) is no longer treated as "Existing value preserved". The card is editable and filling replaces the default. A real number already in the box is still preserved.
+- When your saved phone has no country code and the site needs an international number, the card says "Check country code" and asks you to save Phone with your country code, instead of "Check validation".
