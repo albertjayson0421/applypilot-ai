@@ -287,3 +287,9 @@ Resume upload boxes whose link only opens the file picker (Zoho Recruit "Autofil
 - A link such as "Upload your resume" inside a drop zone was treated as an upload-mode switch. ApplyPilot clicked it, waited for the hidden file input to become visible, and gave up with "Resume upload mode not activated; open Attach resume manually". Now, when the click only opens the file picker of that same input, the picker is cancelled and the file is attached to the input directly.
 - A real mode link (one that reveals the upload input) works as before, and a link that reveals nothing still reports the problem.
 - On Zoho the site then parses the resume, fills its own fields and attaches the file to the Resume field; the later Resume card reports the existing file.
+
+### v0.4.85
+careers-page.com forms (checked on a live form in headless Chrome with a dummy PDF; nothing submitted):
+- Resume upload shown as a read-only "Select the attachment" box with a Browse button: the real file input is hidden and has no label of its own, and the read-only box beside it stopped the label search, so the upload was dropped from the scan. A read-only box next to a file input no longer blocks the label search; the field is scanned as "Resume*" and the saved resume is attached.
+- A tick box built as a button with `role=checkbox` was skipped because its element type is "button". It is now scanned, named from the text beside it ("I agree to the terms and conditions & privacy policy") and ticked like other checkboxes. Consent boxes still need your approval.
+- Test tooling: fixtures made from reports now include shadow DOM content.
