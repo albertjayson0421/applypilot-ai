@@ -217,3 +217,6 @@ Development tests moved out of the extension folder to `../ApplyPilot-tests`; th
 
 ## v0.4.71
 - A field that got a value on the site after the scan (the site's own resume autofill, or something typed by hand) is no longer stuck on "Skipped existing value". The first fill still does not overwrite it, but the card now shows the site value and says so; tick Approve for filling and fill again to replace it with the panel answer. Before, the card did not know the site value existed, so every fill was skipped.
+
+## v0.4.72
+- Ticking "Approve for filling" on a card by hand now means overwrite: if the site already has a different value in that text field or normal dropdown, Fill replaces it with the panel answer instead of returning "Skipped existing value". Approve all and Generate & Fill are unchanged and still never overwrite a value that is already on the site.
