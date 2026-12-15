@@ -2776,6 +2776,605 @@ async function pageAgent(mode, ...agentArgs) {
           ? !validOption(x.selectedOptions[0])
           : ['INPUT', 'TEXTAREA'].includes(x.tagName) && !String(x.value || '').trim());
     }
+    // Upload fields: attach the saved resume or cover letter.
+    async function fillFile(a, e, els) {
+      if (refreshed?.find((f) => f.id === a.id)?.existing) return 'Skipped existing file';
+      if (a.question.startsWith('Resume import — ')) {
+        if (!e || !a.attachment) return 'Resume import unavailable';
+        const trigger = e,
+          before = new Set(document.querySelectorAll('input[type=file]'));
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const localLabel = (x) => (x.innerText || x.getAttribute('aria-label') || x.textContent || '').trim().replace(/\s+/g, ' ');
+        const local = (x) =>
+          /^(?:upload(?: (?:a |your )?(?:file|resume|cv))?|(?:choose|browse|select) (?:a |your )?(?:file|resume|cv)|(?:from )?(?:my |your |this )?(?:computer|device|local file)|upload from (?:my |your |this )?(?:computer|device)|local upload)$/i.test(
+            localLabel(x),
+          );
+        const findFile = () => {
+          const all = Array.from(document.querySelectorAll('input[type=file]')).filter((x) => !x.disabled && !x.files?.length);
+          const fresh = all.filter((x) => !before.has(x));
+          if (fresh.length === 1) return fresh[0];
+          if (fresh.length > 1) return null;
+          const scoped = all.filter((x) => {
+            const root = trigger.parentElement?.parentElement;
+            return root?.contains(x);
+          });
+          return scoped.length === 1 ? scoped[0] : null;
+        };
+        if (trigger.getAttribute('aria-expanded') !== 'true') trigger.click();
+        let chosen = null;
+        for (let n = 0; n < 12; n++) {
+          await wait(100);
+          chosen = findFile();
+          if (chosen) break;
+          const root = document.getElementById(trigger.getAttribute('aria-controls') || '');
+          const pool = Array.from((root || document).querySelectorAll('button,[role=menuitem],[role=option],label,a,[role=button]')).filter(
+            (x) =>
+              x !== trigger &&
+              x.getClientRects().length &&
+              !x.disabled &&
+              x.getAttribute('aria-disabled') !== 'true' &&
+              x.type !== 'submit' &&
+              local(x),
+          );
+          const opts = pool.filter((x) => !pool.some((y) => y !== x && x.contains(y)));
+          if (opts.length === 1) {
+            const opt = opts[0];
+            const input = opt.control || opt.querySelector('input[type=file]');
+            if (input?.type === 'file' && !input.disabled) {
+              chosen = input;
+              break;
+            }
+            opt.click();
+            for (let j = 0; j < 12 && !chosen; j++) {
+              await wait(100);
+              chosen = findFile();
+            }
+            break;
+          }
+        }
+        if (!chosen) return 'Local import input not found; choose local file manually';
+        e = chosen;
+      }
+
+      if (!e || e.type !== 'file' || e.disabled || !a.attachment) return 'Resume field unavailable';
+      if (e.files?.length) return 'Skipped existing file';
+      const alternative = document.querySelector('[data-applypilot-resume-alternative="' + a.id + '"]');
+      if (alternative) {
+        const matches = Array.from(alternative.options).filter((o) => validOption(o) && norm(o.text) === norm(a.attachment.name));
+        if (matches.length === 1) {
+          alternative.selectedIndex = matches[0].index;
+          alternative.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+          alternative.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+          await settle(true);
+          const confirmed = attachmentEvidence(a.attachment);
+          await refresh();
+          return confirmed ? 'Filled' : 'Existing resume selected; verify attachment';
+        }
+      }
+      // Activate a scoped upload-mode link before assigning the file. Never click paste or submit.
+      if (!e.getClientRects().length) {
+        const uploadLabel = (x) => (x.innerText || x.getAttribute('aria-label') || x.textContent || '').trim().replace(/\s+/g, ' ');
+        let trigger = null;
+        for (
+          let root = e.parentElement, depth = 0;
+          root && depth < 7 && !root.matches('form,body,html');
+          root = root.parentElement, depth++
+        ) {
+          if (root.querySelectorAll('input[type=file]').length !== 1) break;
+          const choices = [...root.querySelectorAll('a,button,[role=button]')].filter(
+            (x) =>
+              x.control !== e &&
+              x.getAttribute('for') !== e.id &&
+              x.getClientRects().length &&
+              !x.disabled &&
+              x.getAttribute('aria-disabled') !== 'true' &&
+              x.type !== 'submit' &&
+              /^(?:attach|upload|choose|select|browse) (?:a |your )?(?:resume|résumé|cv|curriculum vitae)(?: file)?$/i.test(uploadLabel(x)),
+          );
+          if (choices.length === 1) {
+            trigger = choices[0];
+            break;
+          }
+          if (choices.length > 1) break;
+        }
+        if (trigger) {
+          /* A link that only opens the file picker of this same hidden input (styled drop zone) is not a mode switch: cancel the picker and attach to the input directly. */ let picker = false;
+          const input = e,
+            stop = (ev) => {
+              picker = true;
+              ev.preventDefault();
+            };
+          input.addEventListener('click', stop, true);
+          trigger.click();
+          for (let n = 0; n < 20 && !picker; n++) {
+            await wait(100);
+            if (!e.isConnected) {
+              await refresh();
+              e = locate(a.id)[0];
+            }
+            if (e?.getClientRects().length) break;
+          }
+          input.removeEventListener('click', stop, true);
+          if (!e || e.type !== 'file' || e.disabled || (!picker && !e.getClientRects().length))
+            return 'Resume upload mode not activated; open Attach resume manually';
+          if (e.files?.length) return 'Skipped existing file';
+        }
+      }
+
+      const r = a.attachment;
+      const ext = '.' + r.name.split('.').pop().toLowerCase();
+      const accept = (e.accept || '')
+        .toLowerCase()
+        .split(',')
+        .map((x) => x.trim())
+        .filter(Boolean);
+      if (accept.length && !accept.some((x) => x === ext || x === r.type || (x.endsWith('/*') && r.type.startsWith(x.slice(0, -1)))))
+        return (a.cover ? 'Cover letter' : 'Resume') + ' format not accepted';
+      const bytes = Uint8Array.from(atob(r.base64), (c) => c.charCodeAt(0));
+      const file = new File([bytes], r.name, { type: r.type, lastModified: r.lastModified });
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      e.files = dt.files;
+      e.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      e.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+      const attached = await waitForAttachment(r);
+      await settle(true);
+      await refresh();
+      return attachmentEvidence(r)
+        ? 'Filled'
+        : (a.cover ? 'Cover letter' : 'Resume') +
+            (attached ? ' attachment no longer visible; verify attachment' : ' attachment not confirmed; verify attachment');
+    }
+    // Radio groups built from role=radio elements.
+    async function fillAriaRadio(a, e, els) {
+      const x = els[Number(a.value)];
+      if (x?.getAttribute('aria-checked') === 'true' || x?.querySelector('input:checked')) return 'Filled';
+      if (els.some((x) => x.getAttribute('aria-checked') === 'true')) return 'Skipped existing radio';
+      if (!x || x.getAttribute('aria-disabled') === 'true') return 'Invalid radio';
+      (x.querySelector('label') || x).click();
+      await new Promise((r) => setTimeout(r, 150));
+      if (!x.isConnected) await refresh();
+      const y = locate(a.id)[Number(a.value)];
+      return y && (y.getAttribute('aria-checked') === 'true' || y.querySelector('input:checked')) ? 'Filled' : 'Radio state not verified';
+    }
+    // A list of checkboxes under one question: set exactly the wanted ticks.
+    async function fillCheckboxGroup(a, e, els) {
+      const wanted = JSON.parse(a.value);
+      if (!Array.isArray(wanted) || wanted.some((v) => !/^\d+$/.test(v) || !els[Number(v)])) return 'Invalid checkbox choices';
+      const ordered = els
+        .slice()
+        .sort(
+          (x, y) => Number(x.getAttribute('data-applypilot').split('-').pop()) - Number(y.getAttribute('data-applypilot').split('-').pop()),
+        );
+      const checked = (x) => x.checked === true || x.getAttribute('aria-checked') === 'true';
+      if (ordered.some((x) => x.disabled || x.getAttribute('aria-disabled') === 'true')) return 'Disabled checkbox';
+      for (let i = 0; i < ordered.length; i++) {
+        const x = ordered[i];
+        if (checked(x) !== wanted.includes(String(i))) x.click();
+      }
+      await new Promise((r) => setTimeout(r, 150));
+      return ordered.every((x, i) => x.isConnected && checked(x) === wanted.includes(String(i))) ? 'Filled' : 'Checkbox state not verified';
+    }
+    // A single checkbox.
+    async function fillCheckbox(a, e, els) {
+      const checked = () => e.checked === true || e.getAttribute('aria-checked') === 'true';
+      if (a.value !== 'true' && a.value !== 'false') return 'Invalid checkbox choice';
+      if (checked() === (a.value === 'true')) return 'Filled';
+      e.click();
+      await new Promise((r) => setTimeout(r, 150));
+      return checked() === (a.value === 'true') ? 'Filled' : 'Checkbox state not verified';
+    }
+    // Yes / No button pairs.
+    async function fillButtonGroup(a, e, els) {
+      const label = (b) => (b.innerText || b.value || b.getAttribute('aria-label') || '').trim().toLowerCase();
+      const selected = (b) =>
+        b.getAttribute('aria-pressed') === 'true' ||
+        b.getAttribute('aria-checked') === 'true' ||
+        b.getAttribute('aria-selected') === 'true' ||
+        ['checked', 'on'].includes(b.getAttribute('data-state')) ||
+        b.classList.contains('selected') ||
+        b.classList.contains('active');
+      if (els.length !== 2 || !els.every((b) => /^(yes|no)$/.test(label(b)))) return 'Button group changed; rescan';
+      if (els.some((b) => label(b) === a.value.trim().toLowerCase() && selected(b))) return 'Filled';
+      if (els.some(selected)) return 'Skipped existing button selection';
+      const chosen = els.find((b) => label(b) === a.value.trim().toLowerCase());
+      if (!chosen || chosen.disabled || chosen.getAttribute('aria-disabled') === 'true' || !chosen.getClientRects().length)
+        return 'Invalid button option';
+      if (chosen.tagName === 'BUTTON' && chosen.type === 'submit') {
+        chosen.setAttribute('type', 'button');
+      }
+      chosen.click();
+      await new Promise((r) => setTimeout(r, 150));
+      if (!chosen.isConnected) await refresh();
+      const current = locate(a.id);
+      return current.some((b) => label(b) === a.value.trim().toLowerCase() && selected(b))
+        ? 'Filled'
+        : 'Clicked ' + a.value + '; verify selection on website';
+    }
+    // Custom dropdowns (combobox, listbox, menu): open, find one unique option, click it, verify.
+    async function fillDropdown(a, e, els) {
+      const norm = (x) =>
+        String(x || '')
+          .trim()
+          .replace(/\s+/g, ' ')
+          .toLowerCase();
+      const loose = (x) =>
+        norm(x)
+          .replace(/[^\p{L}\p{N}]+/gu, ' ')
+          .trim();
+      const wanted = norm(a.value);
+      if (!wanted) return 'Empty option';
+      let box = e;
+      for (let d = 0; d < 5 && box.parentElement; d++) {
+        if (box.parentElement.querySelectorAll('[role=combobox],select').length > 1) break;
+        box = box.parentElement;
+      }
+      let ctl = null;
+      for (let x = e.parentElement; x && x !== box.parentElement; x = x.parentElement) {
+        if (/(?:^|[\s_-])control(?:[\s_-]|$)/i.test(x.getAttribute('class') || '')) {
+          ctl = x;
+          break;
+        }
+      }
+      const shownNow = () =>
+        norm(
+          box.querySelector('[class*=single-value],[class*=singleValue],[class*=selection-item]:not([class*=placeholder])')?.textContent,
+        );
+      const current = norm(e.value || e.getAttribute('aria-valuetext')) || shownNow();
+      if (current === wanted) return 'Filled';
+      if (current && !/^(?:select|choose|please select|start typing)(?: an? option)?[.\s…-]*$/i.test(current))
+        return 'Skipped existing value';
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const options = () => {
+        const wrap = e.closest('[role=combobox]');
+        const ids = [
+          ...new Set(
+            [
+              e.getAttribute('aria-controls'),
+              e.getAttribute('aria-owns'),
+              wrap?.getAttribute('aria-controls'),
+              wrap?.getAttribute('aria-owns'),
+            ]
+              .filter(Boolean)
+              .join(' ')
+              .split(/\s+/)
+              .filter(Boolean),
+          ),
+        ];
+        const roots = ids.map((id) => document.getElementById(id)).filter(Boolean);
+        const local = Array.from(box.querySelectorAll('[role=listbox]'));
+        const scope = roots.length ? roots : local.length ? local : Array.from(document.querySelectorAll('[role=listbox]'));
+        let l = scope.flatMap((r) => Array.from(r.querySelectorAll(roots.length ? '[role=option],[role=menuitemradio]' : '[role=option]')));
+        const more = (roots, found) =>
+          roots.flatMap((r) => {
+            const own = found.filter((o) => r.contains(o));
+            let c = r.parentElement;
+            for (let d = 0; d < 2 && c && c !== document.body && c !== document.documentElement; d++, c = c.parentElement) {
+              const v = Array.from(c.querySelectorAll('[class*=option]')).filter((o) => {
+                if (!o.getClientRects().length || o.matches('[role=listbox]') || o.querySelector('[role=listbox]')) return false;
+                const up = o.parentElement?.closest('[class*=option]');
+                return !up || !c.contains(up);
+              });
+              if (v.length > own.length) return v;
+            }
+            return own;
+          });
+        l = [
+          ...new Set(
+            more(
+              scope,
+              [...new Set(l)].filter((o) => o.getClientRects().length),
+            ),
+          ),
+        ];
+        return l.filter(
+          (o) =>
+            o.getClientRects().length &&
+            o.getAttribute('aria-disabled') !== 'true' &&
+            !/\bdisabled\b|-disabled\b/.test(o.getAttribute('class') || ''),
+        );
+      };
+      const optText = (o) =>
+        o.querySelector('[data-role=option-label]')?.textContent || o.getAttribute('aria-label') || o.innerText || o.textContent;
+      // One unique option only: exact text, then case/punctuation-insensitive, then a unique option starting with the answer (e.g. 'Philippines' -> 'Philippines +63').
+      const choose = (list) => {
+        const all = list.map((o) => ({ o, t: norm(optText(o)) }));
+        for (const test of [
+          (t) => t === wanted,
+          (t) => !!loose(t) && loose(t) === loose(wanted),
+          (t) => t.startsWith(wanted) && /^[\s(\[+,–-]/.test(t.slice(wanted.length)),
+        ]) {
+          const m = all.filter((x) => test(x.t));
+          if (m.length === 1) return m[0].o;
+          if (m.length > 1) return null;
+        }
+        return null;
+      };
+      const key = (t, k) => {
+          for (const ty of ['keydown', 'keyup'])
+            t.dispatchEvent(
+              new KeyboardEvent(ty, {
+                key: k,
+                code: k,
+                keyCode: k === 'Escape' ? 27 : 40,
+                bubbles: true,
+                composed: true,
+                cancelable: true,
+              }),
+            );
+        },
+        press = (t) => {
+          for (const ty of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'])
+            t.dispatchEvent(
+              new (ty.startsWith('pointer') && typeof PointerEvent === 'function' ? PointerEvent : MouseEvent)(ty, {
+                bubbles: true,
+                composed: true,
+                cancelable: true,
+                button: 0,
+                detail: 1,
+              }),
+            );
+        };
+      const openers = [() => key(e, 'ArrowDown'), () => press(ctl || e), ...(ctl ? [() => press(e)] : [])];
+      e.focus();
+      let match = null;
+      for (const open of openers) {
+        if (options().length) break;
+        open();
+        for (let i = 0; i < 5 && !options().length; i++) await wait(60);
+      }
+      const typeable = e.tagName === 'INPUT' && !e.readOnly;
+      let loaded = options().length > 0;
+      if (!loaded && !typeable) {
+        for (let i = 0; i < 40 && !globalThis.__applypilotStop && e.isConnected; i++) {
+          await wait(150);
+          if (options().length) {
+            loaded = true;
+            break;
+          }
+          if (i % 10 === 9 && e.hasAttribute('aria-expanded') && e.getAttribute('aria-expanded') !== 'true') press(e);
+        }
+      }
+      for (let i = 0; i < 5 && !match; i++) {
+        const list = options();
+        if (list.length) match = choose(list);
+        if (!match) await wait(100);
+      }
+      const commaParts = a.value
+        .split(',')
+        .map((x) => x.trim())
+        .filter(Boolean);
+      if (!match && commaParts.length > 1) {
+        const list = options();
+        for (const part of [...commaParts].reverse()) {
+          const m = list.filter((o) => loose(optText(o)) === loose(part));
+          if (m.length === 1) {
+            match = m[0];
+            break;
+          }
+        }
+      }
+      if (!match && e.tagName === 'INPUT' && !e.readOnly) {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        const type = async (q, pickFn) => {
+          setter.call(e, q);
+          e.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+          if (!options().length) key(e, 'ArrowDown');
+          for (let i = 0; i < 30; i++) {
+            await wait(100);
+            const m = pickFn(options());
+            if (m) return m;
+          }
+          return null;
+        };
+        match = await type(a.value.trim(), choose);
+        const parts = a.value
+          .split(',')
+          .map((x) => x.trim())
+          .filter(Boolean);
+        if (!match && parts.length > 1) {
+          const need = [parts[0], parts[parts.length - 1]];
+          match = await type(parts[0], (list) => {
+            const m = list.filter((o) => need.every((p) => placeHas(optText(o), p)));
+            return m.length === 1 ? m[0] : null;
+          });
+        }
+        // A plain text box with optional suggestions (not a real dropdown): when no single suggestion matches the answer, keep it as typed text if the site keeps it.
+        if (!match && e.getAttribute('role') !== 'combobox' && !e.hasAttribute('aria-autocomplete') && !globalThis.__applypilotStop) {
+          const v = a.value.trim();
+          setter.call(e, v);
+          e.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+          key(e, 'Escape');
+          e.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+          e.dispatchEvent(new FocusEvent('focusout', { bubbles: true, composed: true }));
+          e.blur();
+          await wait(250);
+          if (e.isConnected && e.value === v) return 'Filled';
+        }
+        if (!match) {
+          setter.call(e, '');
+          e.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+        }
+      }
+      if (!match && !e.isConnected)
+        return 'The site removed this field while filling (it usually depends on another answer). Nothing to do unless it comes back';
+      if (!match) {
+        key(e, 'Escape');
+        await wait(60);
+        if (e.hasAttribute('aria-expanded') ? e.getAttribute('aria-expanded') === 'true' : options().length) press(ctl || e);
+        e.blur();
+        return !loaded && !typeable
+          ? 'Dropdown has no options yet; the site may still be loading them. Fill again in a moment'
+          : 'No unique matching dropdown option; select manually';
+      }
+      const picked = norm(optText(match));
+      press(match);
+      await wait(200);
+      if (match.getAttribute('role') === 'menuitemradio' && e.isConnected && e.getAttribute('aria-expanded') === 'true') {
+        key(e, 'Escape');
+        await wait(60);
+        if (e.getAttribute('aria-expanded') === 'true') press(ctl || e);
+        await wait(60);
+      }
+      if (!e.isConnected) {
+        await refresh();
+        e = locate(a.id)[0];
+      }
+      const actual = norm(e?.value || e?.getAttribute('aria-valuetext') || e?.innerText || e?.textContent);
+      box = e;
+      for (let d = 0; box && d < 5 && box.parentElement; d++) {
+        if (box.parentElement.querySelectorAll('[role=combobox],select').length > 1) break;
+        box = box.parentElement;
+      }
+      const shown = norm(
+        box?.querySelector('[class*=single-value],[class*=singleValue],[class*=selection-item]:not([class*=placeholder])')?.textContent,
+      );
+      const own = norm(
+        [...(e?.parentElement?.childNodes || [])]
+          .filter((n) => n.nodeType === 3)
+          .map((n) => n.textContent)
+          .join(' '),
+      );
+      const chips = [...(box?.querySelectorAll('[class*=multi-value],[class*=multiValue],[class*=MultiValue]') || [])].map((c) =>
+        norm(c.textContent),
+      );
+      const bk = backingSelect(e);
+      return (bk && norm(bk.selectedOptions[0]?.text) === picked) ||
+        chips.includes(picked) ||
+        chips.includes(wanted) ||
+        (own && (own === picked || own === wanted)) ||
+        actual === picked ||
+        shown === picked ||
+        actual === wanted ||
+        shown === wanted ||
+        (shown.length >= 2 && picked.includes(shown) && !/^(?:select|choose)/.test(shown)) ||
+        (actual.length >= 2 &&
+          picked.startsWith(actual) &&
+          /^[\s,(–-]/.test(picked.slice(actual.length) + ' ') &&
+          !/^(?:select|choose|search)/.test(actual)) ||
+        (match.isConnected && (match.getAttribute('aria-selected') === 'true' || match.getAttribute('aria-checked') === 'true'))
+        ? 'Filled'
+        : 'Selection clicked; verify';
+    }
+    // Native radio buttons.
+    async function fillRadio(a, e, els) {
+      const x = els[Number(a.value)];
+      if (x?.checked) return 'Filled';
+      if (els.some((x) => x.checked)) return 'Skipped existing radio';
+      if (!x || x.disabled) return 'Invalid radio';
+      (Array.from(x.labels || []).find((l) => l.getClientRects().length) || x).click();
+      await wait(120);
+      if (!x.isConnected) await refresh();
+      return locate(a.id)[Number(a.value)]?.checked ? 'Filled' : 'Not retained';
+    }
+    // Native <select>.
+    async function fillSelect(a, e, els) {
+      const options = Array.from(e.options).filter(validOption);
+      const exact = options.filter((o) => optionKey(o) === a.value);
+      const labels = options.filter((o) => norm(o.text) === norm(a.value));
+      const chosen = exact.length === 1 ? exact[0] : labels.length === 1 ? labels[0] : null;
+      if (!chosen) return 'Invalid option';
+      const key = optionKey(chosen),
+        label = norm(chosen.text);
+      e.selectedIndex = chosen.index;
+      for (const name of ['input', 'change', 'blur', 'chosen:updated']) e.dispatchEvent(new Event(name, { bubbles: true, composed: true }));
+      if (
+        (!e.getClientRects().length ||
+          e.getClientRects()[0].width <= 2 ||
+          e.hidden ||
+          /hidden-accessible|choices__input|tomselected/.test(e.className)) &&
+        widgetOf(e)
+      )
+        await syncWidget(e, chosen.text);
+      await wait(100);
+      if (!e.isConnected) {
+        await refresh();
+        e = locate(a.id)[0];
+      }
+      const selected = e?.options?.[e.selectedIndex];
+      return validOption(selected) && optionKey(selected) === key && norm(selected.text) === label && (!e.validity || e.validity.valid)
+        ? 'Filled'
+        : 'Check validation';
+    }
+    // Text boxes, text areas, date fields, phone numbers and native selects: everything that takes a typed value.
+    async function fillValue(a, e, els) {
+      if (['checkbox', 'file', 'password', 'select-multiple'].includes(e.type)) return 'Manual field';
+      if (
+        e.tagName === 'SELECT'
+          ? validOption(e.selectedOptions[0]) && optionKey(e.selectedOptions[0]) === a.value
+          : (e.isContentEditable ? e.textContent : e.value) === a.value
+      )
+        return 'Filled';
+      if (telLike(e) && e.value && phoneSame(e, a.value)) {
+        const p = await phoneFix(e, a.value);
+        return p || 'Filled';
+      }
+      if (
+        e.tagName === 'SELECT'
+          ? validOption(e.selectedOptions[0])
+          : (e.value && !(telLike(e) && /^\s*\(?\+\d{1,4}\)?\s*$/.test(e.value))) || (e.isContentEditable && e.textContent)
+      ) {
+        if (!(a.overwrite || a.wasEmpty)) return 'Skipped existing value';
+      }
+      if (e.tagName === 'SELECT') return await fillSelect(a, e, els);
+      if (e.maxLength > 0 && a.value.length > e.maxLength) return 'Too long';
+      const nativeDate = e.tagName === 'INPUT' && e.type === 'date';
+      const iso = a.datePicker || nativeDate ? wantDate(a.value, a.dateFormat) : '';
+      if (nativeDate && !iso) return 'Date not recognised; enter day, month and year (YYYY-MM-DD)';
+      if (a.datePicker && e.readOnly && iso) {
+        const r = await pickCalendar(e, iso);
+        if (r) return r;
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true }));
+      }
+      const lifted = !e.isContentEditable && e.readOnly && a.datePicker;
+      if (lifted) e.readOnly = false;
+      if (e.isContentEditable) e.textContent = a.value;
+      else {
+        const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), 'value')?.set;
+        const typed = nativeDate ? iso : a.value;
+        setter ? setter.call(e, typed) : (e.value = typed);
+      }
+      for (const name of ['input', 'change']) e.dispatchEvent(new Event(name, { bubbles: true, composed: true }));
+      if (a.datePicker)
+        for (const ty of ['keydown', 'keyup'])
+          e.dispatchEvent(
+            new KeyboardEvent(ty, {
+              key: 'Enter',
+              code: 'Enter',
+              keyCode: 13,
+              which: 13,
+              bubbles: true,
+              composed: true,
+              cancelable: true,
+            }),
+          );
+      e.dispatchEvent(new FocusEvent('focusout', { bubbles: true, composed: true }));
+      e.dispatchEvent(new Event('blur'));
+      if (lifted && e.isConnected) e.readOnly = true;
+      await wait(lifted ? 300 : 40);
+      if (!e.isConnected) {
+        await refresh();
+        e = locate(a.id)[0];
+      }
+      if (telLike(e)) {
+        const p = await phoneFix(e, a.value);
+        if (p) return p;
+      }
+      if (e && iso && dateShown(e, iso)) return 'Filled';
+      if (e && e.tagName === 'INPUT' && !e.value && String(a.value).trim() && !telLike(e)) {
+        const p = await suggestPick(e, a.value);
+        if (p) return p;
+      }
+      if (e && telLike(e) && !intl(a.value) && e.value !== a.value)
+        return 'Check country code: this site needs an international number; save Phone with your country code (e.g. +63 912 345 6789)';
+      return e &&
+        (e.tagName === 'SELECT'
+          ? validOption(e.selectedOptions[0]) && optionKey(e.selectedOptions[0]) === a.value
+          : (e.isContentEditable ? e.textContent : e.value) === a.value) &&
+        (!e.validity || e.validity.valid)
+        ? 'Filled'
+        : 'Check validation';
+    }
     for (const a of items) {
       if (globalThis.__applypilotStop) {
         results.push('Stopped before this field');
@@ -2821,161 +3420,7 @@ async function pageAgent(mode, ...agentArgs) {
               }
             }
             let e = els[0];
-            if (a.type === 'file') {
-              if (refreshed?.find((f) => f.id === a.id)?.existing) return 'Skipped existing file';
-              if (a.question.startsWith('Resume import — ')) {
-                if (!e || !a.attachment) return 'Resume import unavailable';
-                const trigger = e,
-                  before = new Set(document.querySelectorAll('input[type=file]'));
-                const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-                const localLabel = (x) => (x.innerText || x.getAttribute('aria-label') || x.textContent || '').trim().replace(/\s+/g, ' ');
-                const local = (x) =>
-                  /^(?:upload(?: (?:a |your )?(?:file|resume|cv))?|(?:choose|browse|select) (?:a |your )?(?:file|resume|cv)|(?:from )?(?:my |your |this )?(?:computer|device|local file)|upload from (?:my |your |this )?(?:computer|device)|local upload)$/i.test(
-                    localLabel(x),
-                  );
-                const findFile = () => {
-                  const all = Array.from(document.querySelectorAll('input[type=file]')).filter((x) => !x.disabled && !x.files?.length);
-                  const fresh = all.filter((x) => !before.has(x));
-                  if (fresh.length === 1) return fresh[0];
-                  if (fresh.length > 1) return null;
-                  const scoped = all.filter((x) => {
-                    const root = trigger.parentElement?.parentElement;
-                    return root?.contains(x);
-                  });
-                  return scoped.length === 1 ? scoped[0] : null;
-                };
-                if (trigger.getAttribute('aria-expanded') !== 'true') trigger.click();
-                let chosen = null;
-                for (let n = 0; n < 12; n++) {
-                  await wait(100);
-                  chosen = findFile();
-                  if (chosen) break;
-                  const root = document.getElementById(trigger.getAttribute('aria-controls') || '');
-                  const pool = Array.from(
-                    (root || document).querySelectorAll('button,[role=menuitem],[role=option],label,a,[role=button]'),
-                  ).filter(
-                    (x) =>
-                      x !== trigger &&
-                      x.getClientRects().length &&
-                      !x.disabled &&
-                      x.getAttribute('aria-disabled') !== 'true' &&
-                      x.type !== 'submit' &&
-                      local(x),
-                  );
-                  const opts = pool.filter((x) => !pool.some((y) => y !== x && x.contains(y)));
-                  if (opts.length === 1) {
-                    const opt = opts[0];
-                    const input = opt.control || opt.querySelector('input[type=file]');
-                    if (input?.type === 'file' && !input.disabled) {
-                      chosen = input;
-                      break;
-                    }
-                    opt.click();
-                    for (let j = 0; j < 12 && !chosen; j++) {
-                      await wait(100);
-                      chosen = findFile();
-                    }
-                    break;
-                  }
-                }
-                if (!chosen) return 'Local import input not found; choose local file manually';
-                e = chosen;
-              }
-
-              if (!e || e.type !== 'file' || e.disabled || !a.attachment) return 'Resume field unavailable';
-              if (e.files?.length) return 'Skipped existing file';
-              const alternative = document.querySelector('[data-applypilot-resume-alternative="' + a.id + '"]');
-              if (alternative) {
-                const matches = Array.from(alternative.options).filter((o) => validOption(o) && norm(o.text) === norm(a.attachment.name));
-                if (matches.length === 1) {
-                  alternative.selectedIndex = matches[0].index;
-                  alternative.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-                  alternative.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
-                  await settle(true);
-                  const confirmed = attachmentEvidence(a.attachment);
-                  await refresh();
-                  return confirmed ? 'Filled' : 'Existing resume selected; verify attachment';
-                }
-              }
-              // Activate a scoped upload-mode link before assigning the file. Never click paste or submit.
-              if (!e.getClientRects().length) {
-                const uploadLabel = (x) => (x.innerText || x.getAttribute('aria-label') || x.textContent || '').trim().replace(/\s+/g, ' ');
-                let trigger = null;
-                for (
-                  let root = e.parentElement, depth = 0;
-                  root && depth < 7 && !root.matches('form,body,html');
-                  root = root.parentElement, depth++
-                ) {
-                  if (root.querySelectorAll('input[type=file]').length !== 1) break;
-                  const choices = [...root.querySelectorAll('a,button,[role=button]')].filter(
-                    (x) =>
-                      x.control !== e &&
-                      x.getAttribute('for') !== e.id &&
-                      x.getClientRects().length &&
-                      !x.disabled &&
-                      x.getAttribute('aria-disabled') !== 'true' &&
-                      x.type !== 'submit' &&
-                      /^(?:attach|upload|choose|select|browse) (?:a |your )?(?:resume|résumé|cv|curriculum vitae)(?: file)?$/i.test(
-                        uploadLabel(x),
-                      ),
-                  );
-                  if (choices.length === 1) {
-                    trigger = choices[0];
-                    break;
-                  }
-                  if (choices.length > 1) break;
-                }
-                if (trigger) {
-                  /* A link that only opens the file picker of this same hidden input (styled drop zone) is not a mode switch: cancel the picker and attach to the input directly. */ let picker = false;
-                  const input = e,
-                    stop = (ev) => {
-                      picker = true;
-                      ev.preventDefault();
-                    };
-                  input.addEventListener('click', stop, true);
-                  trigger.click();
-                  for (let n = 0; n < 20 && !picker; n++) {
-                    await wait(100);
-                    if (!e.isConnected) {
-                      await refresh();
-                      e = locate(a.id)[0];
-                    }
-                    if (e?.getClientRects().length) break;
-                  }
-                  input.removeEventListener('click', stop, true);
-                  if (!e || e.type !== 'file' || e.disabled || (!picker && !e.getClientRects().length))
-                    return 'Resume upload mode not activated; open Attach resume manually';
-                  if (e.files?.length) return 'Skipped existing file';
-                }
-              }
-
-              const r = a.attachment;
-              const ext = '.' + r.name.split('.').pop().toLowerCase();
-              const accept = (e.accept || '')
-                .toLowerCase()
-                .split(',')
-                .map((x) => x.trim())
-                .filter(Boolean);
-              if (
-                accept.length &&
-                !accept.some((x) => x === ext || x === r.type || (x.endsWith('/*') && r.type.startsWith(x.slice(0, -1))))
-              )
-                return (a.cover ? 'Cover letter' : 'Resume') + ' format not accepted';
-              const bytes = Uint8Array.from(atob(r.base64), (c) => c.charCodeAt(0));
-              const file = new File([bytes], r.name, { type: r.type, lastModified: r.lastModified });
-              const dt = new DataTransfer();
-              dt.items.add(file);
-              e.files = dt.files;
-              e.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-              e.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
-              const attached = await waitForAttachment(r);
-              await settle(true);
-              await refresh();
-              return attachmentEvidence(r)
-                ? 'Filled'
-                : (a.cover ? 'Cover letter' : 'Resume') +
-                    (attached ? ' attachment no longer visible; verify attachment' : ' attachment not confirmed; verify attachment');
-            }
+            if (a.type === 'file') return await fillFile(a, e, els);
             if (e?.closest('[aria-busy=true]')) return 'Field busy; retry after website completes';
             if (
               !e ||
@@ -2986,463 +3431,13 @@ async function pageAgent(mode, ...agentArgs) {
                 !(['checkbox', 'radio'].includes(e.type) && Array.from(e.labels || []).some((l) => l.getClientRects().length)))
             )
               return 'Unable to locate field';
-            if (a.type === 'radio' && e.getAttribute('role') === 'radio') {
-              const x = els[Number(a.value)];
-              if (x?.getAttribute('aria-checked') === 'true' || x?.querySelector('input:checked')) return 'Filled';
-              if (els.some((x) => x.getAttribute('aria-checked') === 'true')) return 'Skipped existing radio';
-              if (!x || x.getAttribute('aria-disabled') === 'true') return 'Invalid radio';
-              (x.querySelector('label') || x).click();
-              await new Promise((r) => setTimeout(r, 150));
-              if (!x.isConnected) await refresh();
-              const y = locate(a.id)[Number(a.value)];
-              return y && (y.getAttribute('aria-checked') === 'true' || y.querySelector('input:checked'))
-                ? 'Filled'
-                : 'Radio state not verified';
-            }
-            if (a.type === 'checkbox-group') {
-              const wanted = JSON.parse(a.value);
-              if (!Array.isArray(wanted) || wanted.some((v) => !/^\d+$/.test(v) || !els[Number(v)])) return 'Invalid checkbox choices';
-              const ordered = els
-                .slice()
-                .sort(
-                  (x, y) =>
-                    Number(x.getAttribute('data-applypilot').split('-').pop()) - Number(y.getAttribute('data-applypilot').split('-').pop()),
-                );
-              const checked = (x) => x.checked === true || x.getAttribute('aria-checked') === 'true';
-              if (ordered.some((x) => x.disabled || x.getAttribute('aria-disabled') === 'true')) return 'Disabled checkbox';
-              for (let i = 0; i < ordered.length; i++) {
-                const x = ordered[i];
-                if (checked(x) !== wanted.includes(String(i))) x.click();
-              }
-              await new Promise((r) => setTimeout(r, 150));
-              return ordered.every((x, i) => x.isConnected && checked(x) === wanted.includes(String(i)))
-                ? 'Filled'
-                : 'Checkbox state not verified';
-            }
-            if (a.type === 'checkbox') {
-              const checked = () => e.checked === true || e.getAttribute('aria-checked') === 'true';
-              if (a.value !== 'true' && a.value !== 'false') return 'Invalid checkbox choice';
-              if (checked() === (a.value === 'true')) return 'Filled';
-              e.click();
-              await new Promise((r) => setTimeout(r, 150));
-              return checked() === (a.value === 'true') ? 'Filled' : 'Checkbox state not verified';
-            }
-            if (a.type === 'button-group') {
-              const label = (b) => (b.innerText || b.value || b.getAttribute('aria-label') || '').trim().toLowerCase();
-              const selected = (b) =>
-                b.getAttribute('aria-pressed') === 'true' ||
-                b.getAttribute('aria-checked') === 'true' ||
-                b.getAttribute('aria-selected') === 'true' ||
-                ['checked', 'on'].includes(b.getAttribute('data-state')) ||
-                b.classList.contains('selected') ||
-                b.classList.contains('active');
-              if (els.length !== 2 || !els.every((b) => /^(yes|no)$/.test(label(b)))) return 'Button group changed; rescan';
-              if (els.some((b) => label(b) === a.value.trim().toLowerCase() && selected(b))) return 'Filled';
-              if (els.some(selected)) return 'Skipped existing button selection';
-              const chosen = els.find((b) => label(b) === a.value.trim().toLowerCase());
-              if (!chosen || chosen.disabled || chosen.getAttribute('aria-disabled') === 'true' || !chosen.getClientRects().length)
-                return 'Invalid button option';
-              if (chosen.tagName === 'BUTTON' && chosen.type === 'submit') {
-                chosen.setAttribute('type', 'button');
-              }
-              chosen.click();
-              await new Promise((r) => setTimeout(r, 150));
-              if (!chosen.isConnected) await refresh();
-              const current = locate(a.id);
-              return current.some((b) => label(b) === a.value.trim().toLowerCase() && selected(b))
-                ? 'Filled'
-                : 'Clicked ' + a.value + '; verify selection on website';
-            }
-            if (a.type === 'combobox') {
-              const norm = (x) =>
-                String(x || '')
-                  .trim()
-                  .replace(/\s+/g, ' ')
-                  .toLowerCase();
-              const loose = (x) =>
-                norm(x)
-                  .replace(/[^\p{L}\p{N}]+/gu, ' ')
-                  .trim();
-              const wanted = norm(a.value);
-              if (!wanted) return 'Empty option';
-              let box = e;
-              for (let d = 0; d < 5 && box.parentElement; d++) {
-                if (box.parentElement.querySelectorAll('[role=combobox],select').length > 1) break;
-                box = box.parentElement;
-              }
-              let ctl = null;
-              for (let x = e.parentElement; x && x !== box.parentElement; x = x.parentElement) {
-                if (/(?:^|[\s_-])control(?:[\s_-]|$)/i.test(x.getAttribute('class') || '')) {
-                  ctl = x;
-                  break;
-                }
-              }
-              const shownNow = () =>
-                norm(
-                  box.querySelector('[class*=single-value],[class*=singleValue],[class*=selection-item]:not([class*=placeholder])')
-                    ?.textContent,
-                );
-              const current = norm(e.value || e.getAttribute('aria-valuetext')) || shownNow();
-              if (current === wanted) return 'Filled';
-              if (current && !/^(?:select|choose|please select|start typing)(?: an? option)?[.\s…-]*$/i.test(current))
-                return 'Skipped existing value';
-              const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-              const options = () => {
-                const wrap = e.closest('[role=combobox]');
-                const ids = [
-                  ...new Set(
-                    [
-                      e.getAttribute('aria-controls'),
-                      e.getAttribute('aria-owns'),
-                      wrap?.getAttribute('aria-controls'),
-                      wrap?.getAttribute('aria-owns'),
-                    ]
-                      .filter(Boolean)
-                      .join(' ')
-                      .split(/\s+/)
-                      .filter(Boolean),
-                  ),
-                ];
-                const roots = ids.map((id) => document.getElementById(id)).filter(Boolean);
-                const local = Array.from(box.querySelectorAll('[role=listbox]'));
-                const scope = roots.length ? roots : local.length ? local : Array.from(document.querySelectorAll('[role=listbox]'));
-                let l = scope.flatMap((r) =>
-                  Array.from(r.querySelectorAll(roots.length ? '[role=option],[role=menuitemradio]' : '[role=option]')),
-                );
-                const more = (roots, found) =>
-                  roots.flatMap((r) => {
-                    const own = found.filter((o) => r.contains(o));
-                    let c = r.parentElement;
-                    for (let d = 0; d < 2 && c && c !== document.body && c !== document.documentElement; d++, c = c.parentElement) {
-                      const v = Array.from(c.querySelectorAll('[class*=option]')).filter((o) => {
-                        if (!o.getClientRects().length || o.matches('[role=listbox]') || o.querySelector('[role=listbox]')) return false;
-                        const up = o.parentElement?.closest('[class*=option]');
-                        return !up || !c.contains(up);
-                      });
-                      if (v.length > own.length) return v;
-                    }
-                    return own;
-                  });
-                l = [
-                  ...new Set(
-                    more(
-                      scope,
-                      [...new Set(l)].filter((o) => o.getClientRects().length),
-                    ),
-                  ),
-                ];
-                return l.filter(
-                  (o) =>
-                    o.getClientRects().length &&
-                    o.getAttribute('aria-disabled') !== 'true' &&
-                    !/\bdisabled\b|-disabled\b/.test(o.getAttribute('class') || ''),
-                );
-              };
-              const optText = (o) =>
-                o.querySelector('[data-role=option-label]')?.textContent || o.getAttribute('aria-label') || o.innerText || o.textContent;
-              // One unique option only: exact text, then case/punctuation-insensitive, then a unique option starting with the answer (e.g. 'Philippines' -> 'Philippines +63').
-              const choose = (list) => {
-                const all = list.map((o) => ({ o, t: norm(optText(o)) }));
-                for (const test of [
-                  (t) => t === wanted,
-                  (t) => !!loose(t) && loose(t) === loose(wanted),
-                  (t) => t.startsWith(wanted) && /^[\s(\[+,–-]/.test(t.slice(wanted.length)),
-                ]) {
-                  const m = all.filter((x) => test(x.t));
-                  if (m.length === 1) return m[0].o;
-                  if (m.length > 1) return null;
-                }
-                return null;
-              };
-              const key = (t, k) => {
-                  for (const ty of ['keydown', 'keyup'])
-                    t.dispatchEvent(
-                      new KeyboardEvent(ty, {
-                        key: k,
-                        code: k,
-                        keyCode: k === 'Escape' ? 27 : 40,
-                        bubbles: true,
-                        composed: true,
-                        cancelable: true,
-                      }),
-                    );
-                },
-                press = (t) => {
-                  for (const ty of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'])
-                    t.dispatchEvent(
-                      new (ty.startsWith('pointer') && typeof PointerEvent === 'function' ? PointerEvent : MouseEvent)(ty, {
-                        bubbles: true,
-                        composed: true,
-                        cancelable: true,
-                        button: 0,
-                        detail: 1,
-                      }),
-                    );
-                };
-              const openers = [() => key(e, 'ArrowDown'), () => press(ctl || e), ...(ctl ? [() => press(e)] : [])];
-              e.focus();
-              let match = null;
-              for (const open of openers) {
-                if (options().length) break;
-                open();
-                for (let i = 0; i < 5 && !options().length; i++) await wait(60);
-              }
-              const typeable = e.tagName === 'INPUT' && !e.readOnly;
-              let loaded = options().length > 0;
-              if (!loaded && !typeable) {
-                for (let i = 0; i < 40 && !globalThis.__applypilotStop && e.isConnected; i++) {
-                  await wait(150);
-                  if (options().length) {
-                    loaded = true;
-                    break;
-                  }
-                  if (i % 10 === 9 && e.hasAttribute('aria-expanded') && e.getAttribute('aria-expanded') !== 'true') press(e);
-                }
-              }
-              for (let i = 0; i < 5 && !match; i++) {
-                const list = options();
-                if (list.length) match = choose(list);
-                if (!match) await wait(100);
-              }
-              const commaParts = a.value
-                .split(',')
-                .map((x) => x.trim())
-                .filter(Boolean);
-              if (!match && commaParts.length > 1) {
-                const list = options();
-                for (const part of [...commaParts].reverse()) {
-                  const m = list.filter((o) => loose(optText(o)) === loose(part));
-                  if (m.length === 1) {
-                    match = m[0];
-                    break;
-                  }
-                }
-              }
-              if (!match && e.tagName === 'INPUT' && !e.readOnly) {
-                const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-                const type = async (q, pickFn) => {
-                  setter.call(e, q);
-                  e.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-                  if (!options().length) key(e, 'ArrowDown');
-                  for (let i = 0; i < 30; i++) {
-                    await wait(100);
-                    const m = pickFn(options());
-                    if (m) return m;
-                  }
-                  return null;
-                };
-                match = await type(a.value.trim(), choose);
-                const parts = a.value
-                  .split(',')
-                  .map((x) => x.trim())
-                  .filter(Boolean);
-                if (!match && parts.length > 1) {
-                  const need = [parts[0], parts[parts.length - 1]];
-                  match = await type(parts[0], (list) => {
-                    const m = list.filter((o) => need.every((p) => placeHas(optText(o), p)));
-                    return m.length === 1 ? m[0] : null;
-                  });
-                }
-                // A plain text box with optional suggestions (not a real dropdown): when no single suggestion matches the answer, keep it as typed text if the site keeps it.
-                if (
-                  !match &&
-                  e.getAttribute('role') !== 'combobox' &&
-                  !e.hasAttribute('aria-autocomplete') &&
-                  !globalThis.__applypilotStop
-                ) {
-                  const v = a.value.trim();
-                  setter.call(e, v);
-                  e.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-                  key(e, 'Escape');
-                  e.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
-                  e.dispatchEvent(new FocusEvent('focusout', { bubbles: true, composed: true }));
-                  e.blur();
-                  await wait(250);
-                  if (e.isConnected && e.value === v) return 'Filled';
-                }
-                if (!match) {
-                  setter.call(e, '');
-                  e.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-                }
-              }
-              if (!match && !e.isConnected)
-                return 'The site removed this field while filling (it usually depends on another answer). Nothing to do unless it comes back';
-              if (!match) {
-                key(e, 'Escape');
-                await wait(60);
-                if (e.hasAttribute('aria-expanded') ? e.getAttribute('aria-expanded') === 'true' : options().length) press(ctl || e);
-                e.blur();
-                return !loaded && !typeable
-                  ? 'Dropdown has no options yet; the site may still be loading them. Fill again in a moment'
-                  : 'No unique matching dropdown option; select manually';
-              }
-              const picked = norm(optText(match));
-              press(match);
-              await wait(200);
-              if (match.getAttribute('role') === 'menuitemradio' && e.isConnected && e.getAttribute('aria-expanded') === 'true') {
-                key(e, 'Escape');
-                await wait(60);
-                if (e.getAttribute('aria-expanded') === 'true') press(ctl || e);
-                await wait(60);
-              }
-              if (!e.isConnected) {
-                await refresh();
-                e = locate(a.id)[0];
-              }
-              const actual = norm(e?.value || e?.getAttribute('aria-valuetext') || e?.innerText || e?.textContent);
-              box = e;
-              for (let d = 0; box && d < 5 && box.parentElement; d++) {
-                if (box.parentElement.querySelectorAll('[role=combobox],select').length > 1) break;
-                box = box.parentElement;
-              }
-              const shown = norm(
-                box?.querySelector('[class*=single-value],[class*=singleValue],[class*=selection-item]:not([class*=placeholder])')
-                  ?.textContent,
-              );
-              const own = norm(
-                [...(e?.parentElement?.childNodes || [])]
-                  .filter((n) => n.nodeType === 3)
-                  .map((n) => n.textContent)
-                  .join(' '),
-              );
-              const chips = [...(box?.querySelectorAll('[class*=multi-value],[class*=multiValue],[class*=MultiValue]') || [])].map((c) =>
-                norm(c.textContent),
-              );
-              const bk = backingSelect(e);
-              return (bk && norm(bk.selectedOptions[0]?.text) === picked) ||
-                chips.includes(picked) ||
-                chips.includes(wanted) ||
-                (own && (own === picked || own === wanted)) ||
-                actual === picked ||
-                shown === picked ||
-                actual === wanted ||
-                shown === wanted ||
-                (shown.length >= 2 && picked.includes(shown) && !/^(?:select|choose)/.test(shown)) ||
-                (actual.length >= 2 &&
-                  picked.startsWith(actual) &&
-                  /^[\s,(–-]/.test(picked.slice(actual.length) + ' ') &&
-                  !/^(?:select|choose|search)/.test(actual)) ||
-                (match.isConnected && (match.getAttribute('aria-selected') === 'true' || match.getAttribute('aria-checked') === 'true'))
-                ? 'Filled'
-                : 'Selection clicked; verify';
-            }
-            if (e.type === 'radio') {
-              const x = els[Number(a.value)];
-              if (x?.checked) return 'Filled';
-              if (els.some((x) => x.checked)) return 'Skipped existing radio';
-              if (!x || x.disabled) return 'Invalid radio';
-              (Array.from(x.labels || []).find((l) => l.getClientRects().length) || x).click();
-              await wait(120);
-              if (!x.isConnected) await refresh();
-              return locate(a.id)[Number(a.value)]?.checked ? 'Filled' : 'Not retained';
-            }
-            if (['checkbox', 'file', 'password', 'select-multiple'].includes(e.type)) return 'Manual field';
-            if (
-              e.tagName === 'SELECT'
-                ? validOption(e.selectedOptions[0]) && optionKey(e.selectedOptions[0]) === a.value
-                : (e.isContentEditable ? e.textContent : e.value) === a.value
-            )
-              return 'Filled';
-            if (telLike(e) && e.value && phoneSame(e, a.value)) {
-              const p = await phoneFix(e, a.value);
-              return p || 'Filled';
-            }
-            if (
-              e.tagName === 'SELECT'
-                ? validOption(e.selectedOptions[0])
-                : (e.value && !(telLike(e) && /^\s*\(?\+\d{1,4}\)?\s*$/.test(e.value))) || (e.isContentEditable && e.textContent)
-            ) {
-              if (!(a.overwrite || a.wasEmpty)) return 'Skipped existing value';
-            }
-            if (e.tagName === 'SELECT') {
-              const options = Array.from(e.options).filter(validOption);
-              const exact = options.filter((o) => optionKey(o) === a.value);
-              const labels = options.filter((o) => norm(o.text) === norm(a.value));
-              const chosen = exact.length === 1 ? exact[0] : labels.length === 1 ? labels[0] : null;
-              if (!chosen) return 'Invalid option';
-              const key = optionKey(chosen),
-                label = norm(chosen.text);
-              e.selectedIndex = chosen.index;
-              for (const name of ['input', 'change', 'blur', 'chosen:updated'])
-                e.dispatchEvent(new Event(name, { bubbles: true, composed: true }));
-              if (
-                (!e.getClientRects().length ||
-                  e.getClientRects()[0].width <= 2 ||
-                  e.hidden ||
-                  /hidden-accessible|choices__input|tomselected/.test(e.className)) &&
-                widgetOf(e)
-              )
-                await syncWidget(e, chosen.text);
-              await wait(100);
-              if (!e.isConnected) {
-                await refresh();
-                e = locate(a.id)[0];
-              }
-              const selected = e?.options?.[e.selectedIndex];
-              return validOption(selected) &&
-                optionKey(selected) === key &&
-                norm(selected.text) === label &&
-                (!e.validity || e.validity.valid)
-                ? 'Filled'
-                : 'Check validation';
-            }
-            if (e.maxLength > 0 && a.value.length > e.maxLength) return 'Too long';
-            const nativeDate = e.tagName === 'INPUT' && e.type === 'date';
-            const iso = a.datePicker || nativeDate ? wantDate(a.value, a.dateFormat) : '';
-            if (nativeDate && !iso) return 'Date not recognised; enter day, month and year (YYYY-MM-DD)';
-            if (a.datePicker && e.readOnly && iso) {
-              const r = await pickCalendar(e, iso);
-              if (r) return r;
-              document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true }));
-            }
-            const lifted = !e.isContentEditable && e.readOnly && a.datePicker;
-            if (lifted) e.readOnly = false;
-            if (e.isContentEditable) e.textContent = a.value;
-            else {
-              const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), 'value')?.set;
-              const typed = nativeDate ? iso : a.value;
-              setter ? setter.call(e, typed) : (e.value = typed);
-            }
-            for (const name of ['input', 'change']) e.dispatchEvent(new Event(name, { bubbles: true, composed: true }));
-            if (a.datePicker)
-              for (const ty of ['keydown', 'keyup'])
-                e.dispatchEvent(
-                  new KeyboardEvent(ty, {
-                    key: 'Enter',
-                    code: 'Enter',
-                    keyCode: 13,
-                    which: 13,
-                    bubbles: true,
-                    composed: true,
-                    cancelable: true,
-                  }),
-                );
-            e.dispatchEvent(new FocusEvent('focusout', { bubbles: true, composed: true }));
-            e.dispatchEvent(new Event('blur'));
-            if (lifted && e.isConnected) e.readOnly = true;
-            await wait(lifted ? 300 : 40);
-            if (!e.isConnected) {
-              await refresh();
-              e = locate(a.id)[0];
-            }
-            if (telLike(e)) {
-              const p = await phoneFix(e, a.value);
-              if (p) return p;
-            }
-            if (e && iso && dateShown(e, iso)) return 'Filled';
-            if (e && e.tagName === 'INPUT' && !e.value && String(a.value).trim() && !telLike(e)) {
-              const p = await suggestPick(e, a.value);
-              if (p) return p;
-            }
-            if (e && telLike(e) && !intl(a.value) && e.value !== a.value)
-              return 'Check country code: this site needs an international number; save Phone with your country code (e.g. +63 912 345 6789)';
-            return e &&
-              (e.tagName === 'SELECT'
-                ? validOption(e.selectedOptions[0]) && optionKey(e.selectedOptions[0]) === a.value
-                : (e.isContentEditable ? e.textContent : e.value) === a.value) &&
-              (!e.validity || e.validity.valid)
-              ? 'Filled'
-              : 'Check validation';
+            if (a.type === 'radio' && e.getAttribute('role') === 'radio') return await fillAriaRadio(a, e, els);
+            if (a.type === 'checkbox-group') return await fillCheckboxGroup(a, e, els);
+            if (a.type === 'checkbox') return await fillCheckbox(a, e, els);
+            if (a.type === 'button-group') return await fillButtonGroup(a, e, els);
+            if (a.type === 'combobox') return await fillDropdown(a, e, els);
+            if (e.type === 'radio') return await fillRadio(a, e, els);
+            return await fillValue(a, e, els);
           } catch (err) {
             return 'Field error: ' + err.message;
           }
