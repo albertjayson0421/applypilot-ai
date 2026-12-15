@@ -356,3 +356,7 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 ### v0.4.95
 - The reference example is now two PDFs, opened by "View reference resume" and "View reference cover letter" on the resume card. Both come from one AI request and both carry the "not for submission" line on every page.
 - Tests: `tailor.test.js` updated.
+
+### v0.4.96
+- After the reference example is opened, the tick list on the resume card also shows the skills, certifications and languages the reference used that the profile does not show. Ticked items are saved in Memory knowledge and the tailored resume is rewritten with them.
+- Tests: `tailor.test.js` extended.

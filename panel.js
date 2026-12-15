@@ -3921,19 +3921,25 @@ function render() {
             const file = kind === 'resume' ? tailored.reference.file : tailored.reference.cover;
             if (!file) throw Error('The model wrote no cover letter in the reference example.');
             openAttachment(file);
+            render();
             status('Reference ' + kind + ' opened in a new tab. It is for reading only and is not attached to the form.');
           }, true);
           box.append(example);
         }
       }
       // Review step: left-out skills, certifications and languages that the user really has can be confirmed here.
-      const claims = isResumeField(f) ? tailored.removed.filter((x) => /^(skill|certification|language): /.test(x)) : [];
+      // The list also takes what the reference example used, so one look at the example is enough to confirm what is true.
+      const claims = isResumeField(f)
+        ? [...new Set([...tailored.removed, ...(tailored.reference?.missing || [])])].filter((x) =>
+            /^(skill|certification|language): /.test(x),
+          )
+        : [];
       if (claims.length) {
         const confirmBox = document.createElement('div');
         confirmBox.className = 'checkbox-choices tailor-confirm';
         const lead = document.createElement('p');
         lead.className = 'note';
-        lead.textContent = 'Left out. Tick only what is true for you:';
+        lead.textContent = 'Not in your profile. Tick only what is true for you; ticked items are saved and used in the tailored resume:';
         confirmBox.append(lead);
         for (const x of claims) {
           const l = document.createElement('label'),
