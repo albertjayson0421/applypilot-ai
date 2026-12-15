@@ -189,3 +189,7 @@ Development tests moved out of the extension folder to `../ApplyPilot-tests`; th
 
 ## v0.4.64
 - Knowledge → Saved answers: each saved answer now has an Edit button. Change the text and press Save; the updated answer is used the next time the same question appears. For choice answers (Yes/No, dropdowns), type the option text exactly as the site shows it.
+
+## v0.4.65
+- Dropdown fix (Workable and similar): a dropdown that names its option list in both `aria-controls` and `aria-owns` had every option counted twice, so the fill reported "No unique matching dropdown option". Options are now counted once.
+- Resume already attached: when the site shows an attached file (a file name next to a delete/remove/replace control), the upload field and the site's "Import resume" button are treated as already done. The import is no longer repeated on each fill (repeating it made Workable add the same Experience entries again). The attached upload is labelled by its real name ("Resume") instead of "Replace file".
