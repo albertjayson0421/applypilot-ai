@@ -160,3 +160,6 @@ button.bulk-approval[aria-pressed="true"]::before{content:"✓ ";font-weight:700
 
 /* Submit (v0.4.68) */
 button.submit{background:transparent;border:1.5px solid var(--warn);color:var(--warn);padding:11px 14px;font-size:13px}button.submit:hover:not(:disabled){background:color-mix(in srgb,var(--warn) 14%,transparent);filter:none}#submitapp~small{display:block;margin-top:6px}
+
+.checkbox-choices label[hidden]{display:none}
+.choice-filter{width:100%;margin:6px 0}

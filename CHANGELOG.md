@@ -317,3 +317,13 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - Maintenance only, no behaviour change. The filler is split by field type: `fillFile`, `fillAriaRadio`, `fillCheckboxGroup`, `fillCheckbox`, `fillButtonGroup`, `fillDropdown`, `fillRadio`, `fillSelect` and `fillValue`, each called from the per-answer loop in `fillPage`.
 - Removed `test-form.html` (an early sample page; the tests in `../ApplyPilot-tests` replaced it).
 - The version history moved from `README.md` to this file.
+
+### v0.4.90
+- Date boxes that refuse a pasted date (masked input, e.g. Workable `MM/DD/YYYY`): the day is now chosen in the site's calendar, and the calendar is closed afterwards. Before, the date stayed empty, the calendar stayed open and its Select month / Select year boxes were added as new questions.
+- A date box that asks for the number keypad (`inputmode=tel`) is no longer treated as a phone field, so it no longer gets the "Check country code" message.
+- Controls inside an open calendar popup are not scanned as questions.
+- Resume upload / import: a file name the site shows in two pieces (start + ending) is recognised, so the upload is confirmed instead of "attachment no longer visible; verify attachment" (which also blocked Submit).
+- A named progress bar that is not about the upload (e.g. "Scroll progress") no longer makes every upload wait the full 20 seconds.
+- Multi-select lists (plain `<select multiple>` or behind a Select2-style widget, e.g. careers-page.com Languages / Nationalities) were not scanned at all. They are now shown as a tick list named by their label, with a filter box when the list is long, and filled by selecting the ticked options. A list the site is still loading is waited for (3 seconds at most).
+- The search box inside a select's own widget no longer stops the select from finding its label.
+- Tests: `masked-date.test.js`, `multi-select.test.js`; live check `live-workable.js` added to `npm run test:live`.

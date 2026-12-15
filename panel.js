@@ -1188,7 +1188,7 @@ async function pageAgent(mode, ...agentArgs) {
       'input,textarea,select,[contenteditable=true],[role=combobox],input[aria-haspopup=listbox],[role=checkbox]',
     )) {
       const enh = el.tagName === 'SELECT' ? enhanced.get(el) : null;
-      if (enh && ariaWidget(enh)) continue;
+      if (enh && ariaWidget(enh) && !el.multiple) continue;
       const host = enh ? null : sourceOf(el);
       if (host && !ariaWidget(enhanced.get(host))) continue;
       if (['radio', 'checkbox'].includes(el.type) && getComputedStyle(el.labels?.[0] || el).visibility === 'hidden') continue;
@@ -1197,7 +1197,8 @@ async function pageAgent(mode, ...agentArgs) {
         (el.getAttribute('aria-hidden') === 'true' && !enh && !(el.type === 'file' && el.parentElement?.getClientRects().length)) ||
         honeypot(el) ||
         phoneCountry(el) ||
-        uploaderHidden(el)
+        uploaderHidden(el) ||
+        el.closest('.react-datepicker,.react-datepicker-popper,.flatpickr-calendar,.ant-picker-dropdown,.pika-single,.ui-datepicker')
       )
         continue;
       if (el.matches('[role=combobox]:not(input):not(select)') && el.querySelector('input,select')) continue;
@@ -1282,11 +1283,15 @@ async function pageAgent(mode, ...agentArgs) {
             (/[\p{L}\p{N})_-](?:\.{1,3}|…)(?:pdf|docx?|rtf|odt|txt|pages)/iu.test(String(t || '')) &&
               !/^[^.…]{0,60}\((?:[^)]*)\)\s*\*?$/.test(String(t || '').trim()))));
       const nearLabel = (x) => {
+        // The search box inside a select's own widget (Select2 and similar) is part of the same field, not a second one.
+        const own = x.tagName === 'SELECT' ? enhanced.get(x) : null;
         for (let a = x.parentElement, depth = 0; a && depth < 6; a = a.parentElement, depth++) {
           if (
-            a.querySelectorAll(
-              x.type === 'file' ? 'input:not([type=hidden]):not([readonly]),textarea,select' : 'input:not([type=hidden]),textarea,select',
-            ).length > 1
+            [
+              ...a.querySelectorAll(
+                x.type === 'file' ? 'input:not([type=hidden]):not([readonly]),textarea,select' : 'input:not([type=hidden]),textarea,select',
+              ),
+            ].filter((y) => !own?.contains(y)).length > 1
           )
             break;
           const l = a.querySelector('label,legend,[class*=label],[class*=Label],h1,h2,h3,h4,h5,h6,[role=heading]');
@@ -2160,6 +2165,27 @@ async function pageAgent(mode, ...agentArgs) {
           f.question = txt(f.question) + ' (' + (i + 1) + ' of ' + set.length + ')';
         });
     }
+    // A multi-select list (plain, or behind a Select2-style widget) is offered as a tick list: one tick per option.
+    let lateWait = 0;
+    for (const f of out) {
+      if (f.type !== 'select-multiple') continue;
+      const e = document.querySelector('[data-applypilot="' + f.id + '-0"]');
+      if (!e || e.tagName !== 'SELECT') continue;
+      // The site may still be loading the list: give it a moment (3 seconds at most for the whole scan).
+      for (; !Array.from(e.options).some(validOption) && lateWait < 30; lateWait++) await new Promise((r) => setTimeout(r, 100));
+      const opts = Array.from(e.options).filter(validOption);
+      if (!opts.length) continue;
+      f.type = 'checkbox-group';
+      f.options = opts.map((o, i) => ({
+        value: String(i),
+        label: String(o.text || '')
+          .replace(/\s+/g, ' ')
+          .trim(),
+      }));
+      f.existing = opts.some((o) => o.selected);
+      f.existingValue = JSON.stringify(opts.flatMap((o, i) => (o.selected ? [String(i)] : [])));
+      f.manual = true;
+    }
     return { url: location.href, fields: out };
   }
   async function fillPage(items, url) {
@@ -2214,9 +2240,16 @@ async function pageAgent(mode, ...agentArgs) {
       }
       return false;
     };
+    // A date box that only asks for the number keypad (inputmode=tel) is not a phone field.
+    const dateBox = (x) =>
+      /yyyy|dd[-\/.]mm|mm[-\/.]dd/i.test(x.placeholder || '') ||
+      !!x.closest('.ant-picker,.react-datepicker-wrapper,[class*=datepicker i],[class*=date-picker i]');
     const telLike = (x) =>
       x?.tagName === 'INPUT' &&
-      (x.type === 'tel' || /^tel/.test(x.autocomplete || '') || x.inputMode === 'tel' || (x.type === 'text' && !!phoneBox(x)));
+      (x.type === 'tel' ||
+        /^tel/.test(x.autocomplete || '') ||
+        (x.inputMode === 'tel' && !dateBox(x)) ||
+        (x.type === 'text' && !!phoneBox(x)));
     const phoneBox = (x) => {
       for (let b = x.parentElement, d = 0; b && d < 4; b = b.parentElement, d++) {
         const c = [...b.querySelectorAll('button,select,[role=combobox],[aria-haspopup]')].find((e) => e !== x && phoneCountry(e) === x);
@@ -2362,6 +2395,35 @@ async function pageAgent(mode, ...agentArgs) {
         await pause(step < 2 ? 150 : 20);
       }
       return '';
+    };
+    // A calendar left open after a date was typed hides the form behind it and adds its month and year boxes to the next scan.
+    const calendarOpen = () =>
+      [
+        ...document.querySelectorAll(
+          '.react-datepicker,.react-datepicker-popper,.flatpickr-calendar.open,.ant-picker-dropdown,.pika-single,.ui-datepicker',
+        ),
+      ].some((c) => c.getClientRects().length && !c.querySelector('input[data-applypilot]:not([role=combobox])'));
+    const closeCalendar = async (x) => {
+      if (!calendarOpen()) return;
+      for (const t of [x, document.body]) {
+        t.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Escape',
+            code: 'Escape',
+            keyCode: 27,
+            which: 27,
+            bubbles: true,
+            composed: true,
+            cancelable: true,
+          }),
+        );
+        await pause(120);
+        if (!calendarOpen()) return;
+      }
+      x.blur?.();
+      for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'])
+        document.body.dispatchEvent(new MouseEvent(t, { bubbles: true, composed: true, cancelable: true, view: window }));
+      await pause(120);
     };
     // Hidden <select> behind a widget (Select2, Chosen, Choices…): the widget beside it, and the select behind a widget element.
     const widgetOf = (sel) =>
@@ -2708,7 +2770,8 @@ async function pageAgent(mode, ...agentArgs) {
                   e.getAttribute('aria-label'),
                   e.getAttribute('aria-valuetext'),
                   e.getAttribute('data-content'),
-                  e.parentElement?.innerText?.slice(0, 300),
+                  /* A bar with its own name (e.g. "Scroll progress") is judged by that name, not by the text around it. */
+                  e.getAttribute('aria-label') ? '' : e.parentElement?.innerText?.slice(0, 300),
                 ].join(' '),
               ),
           );
@@ -2739,8 +2802,15 @@ async function pageAgent(mode, ...agentArgs) {
             .join(' '),
         );
         const sized = text.startsWith(name) && /^[\s·•,(\-–]*\d+(?:[.,]\d+)?\s?(?:b|bytes|kb|mb)\)?$/i.test(text.slice(name.length));
+        // A long file name may be shown in two pieces (start + ending) so the middle can be shortened: compare without spaces too.
+        const split = x.children.length > 1 && text.replace(/\s+/g, '') === name.replace(/\s+/g, '');
         const exact =
-          text === name || own === name || sized || norm(x.getAttribute('title')) === name || norm(x.getAttribute('aria-label')) === name;
+          text === name ||
+          own === name ||
+          sized ||
+          split ||
+          norm(x.getAttribute('title')) === name ||
+          norm(x.getAttribute('aria-label')) === name;
         if (!exact) continue;
         let root = x;
         for (let i = 0; root && i < 5; i++, root = root.parentElement) {
@@ -2940,6 +3010,18 @@ async function pageAgent(mode, ...agentArgs) {
     // A list of checkboxes under one question: set exactly the wanted ticks.
     async function fillCheckboxGroup(a, e, els) {
       const wanted = JSON.parse(a.value);
+      // A multi-select list: select exactly the ticked options and tell the site (its widget redraws from the change event).
+      if (e.tagName === 'SELECT') {
+        const opts = Array.from(e.options).filter(validOption);
+        if (!e.multiple || !Array.isArray(wanted) || wanted.some((v) => !/^\d+$/.test(v) || !opts[Number(v)]))
+          return 'Invalid list choices';
+        opts.forEach((o, i) => {
+          o.selected = wanted.includes(String(i));
+        });
+        for (const name of ['input', 'change']) e.dispatchEvent(new Event(name, { bubbles: true, composed: true }));
+        await wait(200);
+        return opts.every((o, i) => o.isConnected && o.selected === wanted.includes(String(i))) ? 'Filled' : 'List selection not verified';
+      }
       if (!Array.isArray(wanted) || wanted.some((v) => !/^\d+$/.test(v) || !els[Number(v)])) return 'Invalid checkbox choices';
       const ordered = els
         .slice()
@@ -3360,7 +3442,18 @@ async function pageAgent(mode, ...agentArgs) {
         const p = await phoneFix(e, a.value);
         if (p) return p;
       }
-      if (e && iso && dateShown(e, iso)) return 'Filled';
+      if (e && iso && dateShown(e, iso)) {
+        await closeCalendar(e);
+        return 'Filled';
+      }
+      // A masked date box refuses a pasted value: choose the day in its calendar instead.
+      if (e && a.datePicker && iso && !e.readOnly) {
+        await closeCalendar(e);
+        const r = await pickCalendar(e, iso);
+        await closeCalendar(e);
+        if (r || dateShown(e, iso)) return 'Filled';
+        return 'Date not accepted by the site; pick it in the calendar';
+      }
       if (e && e.tagName === 'INPUT' && !e.value && String(a.value).trim() && !telLike(e)) {
         const p = await suggestPick(e, a.value);
         if (p) return p;
@@ -3388,7 +3481,10 @@ async function pageAgent(mode, ...agentArgs) {
             let els = locate(a.id);
             if (
               !usable(els[0]) ||
-              (a.options?.length && ['radio', 'button-group', 'checkbox-group'].includes(a.type) && els.length !== a.options.length)
+              (a.options?.length &&
+                ['radio', 'button-group', 'checkbox-group'].includes(a.type) &&
+                els[0]?.tagName !== 'SELECT' &&
+                els.length !== a.options.length)
             ) {
               refreshed = (await scanPage()).fields;
               const matches = refreshed.filter((f) => signature(f) === signature(a));
@@ -3758,6 +3854,22 @@ function render() {
         };
         l.append(c, ' ' + o.label);
         choices.append(l);
+      }
+      // A long list (languages, nationalities) gets a filter box; ticked options always stay visible.
+      if (f.options.length > 12) {
+        const find = document.createElement('input');
+        find.type = 'search';
+        find.className = 'choice-filter';
+        find.placeholder = 'Filter ' + f.options.length + ' options…';
+        find.oninput = () => {
+          const t = find.value.trim().toLowerCase();
+          [...choices.children].forEach((l, j) => {
+            l.hidden = !!t && !l.firstChild.checked && !f.options[j].label.toLowerCase().includes(t);
+          });
+        };
+        choices.style.maxHeight = '220px';
+        choices.style.overflowY = 'auto';
+        box.append(find);
       }
       box.append(choices);
     }
