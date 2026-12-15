@@ -186,3 +186,6 @@ Development tests moved out of the extension folder to `../ApplyPilot-tests`; th
 ## v0.4.63
 - "Generate & Fill verified fields" is now "Generate & Fill all answers": one click generates answers, approves every answer (sensitive questions included while "Fill sensitive questions too" is on) and fills the form. Uploads without a saved resume are not touched, and nothing is submitted.
 - New setting, on by default: Settings → Preferences → 'One-click "Generate & Fill" fills all answers, including AI drafts'. Turn it off to get the old behaviour (only exact saved profile matches are filled; AI drafts wait for review).
+
+## v0.4.64
+- Knowledge → Saved answers: each saved answer now has an Edit button. Change the text and press Save; the updated answer is used the next time the same question appears. For choice answers (Yes/No, dropdowns), type the option text exactly as the site shows it.
