@@ -197,3 +197,6 @@ Development tests moved out of the extension folder to `../ApplyPilot-tests`; th
 ## v0.4.66
 - Radio groups without a label of their own (Rippling's SMS consent Yes/No) were skipped by the scan. The text block directly before the group is now used as the question.
 - Upload fields that already show an attached file keep their real name ("Résumé", "Cover letter") instead of the file chip text, and are recognised as attached even when the site shortens the file name ("Senior Full Sta...pdf") or labels its remove button indirectly.
+
+## v0.4.67
+- Side panel redesign (style and button positions only; no behaviour changes): underline tab bar in a single row, the hero banner removed, buttons grouped in aligned rows (Scan form + Generate answers, Approve all + Unapprove all, Grant access + Scan JD, Clear JD + Clear All), "Generate & Fill all answers" as the main green action, "Report problem" moved to a quiet footer row, section headings as small caps labels, cleaner cards, focus rings, consistent spacing and a refreshed dark and light palette.
