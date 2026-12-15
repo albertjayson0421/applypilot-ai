@@ -193,3 +193,7 @@ Development tests moved out of the extension folder to `../ApplyPilot-tests`; th
 ## v0.4.65
 - Dropdown fix (Workable and similar): a dropdown that names its option list in both `aria-controls` and `aria-owns` had every option counted twice, so the fill reported "No unique matching dropdown option". Options are now counted once.
 - Resume already attached: when the site shows an attached file (a file name next to a delete/remove/replace control), the upload field and the site's "Import resume" button are treated as already done. The import is no longer repeated on each fill (repeating it made Workable add the same Experience entries again). The attached upload is labelled by its real name ("Resume") instead of "Replace file".
+
+## v0.4.66
+- Radio groups without a label of their own (Rippling's SMS consent Yes/No) were skipped by the scan. The text block directly before the group is now used as the question.
+- Upload fields that already show an attached file keep their real name ("Résumé", "Cover letter") instead of the file chip text, and are recognised as attached even when the site shortens the file name ("Senior Full Sta...pdf") or labels its remove button indirectly.
