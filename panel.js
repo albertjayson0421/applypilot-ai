@@ -123,7 +123,9 @@ async function tailorFiles(profile, settings, signal, approve) {
     answers[i] = {
       value: att.name,
       note:
-        'Tailored for this job. View the file, then tick Approve for filling.' +
+        (tailored.confirmed
+          ? 'Reference confirmed by you as true and saved to your verified knowledge. View the file, then tick Approve for filling.'
+          : 'Tailored for this job. View the file, then tick Approve for filling.') +
         (tailored.removed.length
           ? ' Left out because your profile does not show it: ' + tailored.removed.slice(0, 12).join('; ') + '.'
           : '') +
@@ -3947,7 +3949,7 @@ function render() {
       view.textContent = 'View tailored ' + (isCoverField(f) ? 'cover letter' : 'resume');
       view.onclick = () => openAttachment(tailoredFor(f));
       box.append(view);
-      if (isResumeField(f)) {
+      if (isResumeField(f) && !tailored.confirmed) {
         // Read-only examples written to the prompt file without the profile limit. One AI request serves both; never attached.
         for (const kind of ['resume', 'cover letter']) {
           const example = document.createElement('button');
@@ -3974,14 +3976,70 @@ function render() {
           }, true);
           box.append(example);
         }
+        // Whole-document confirmation: the user states that the reference is true for them; only then is it used.
+        if (tailored.reference) {
+          const all = document.createElement('div');
+          all.className = 'checkbox-choices tailor-all';
+          const lead = document.createElement('p');
+          lead.className = 'note';
+          lead.textContent =
+            'The reference contains, beyond your profile: ' +
+            (tailored.reference.missing.join('; ') || 'nothing the check could find') +
+            '. Read both files fully before you confirm.';
+          const l = document.createElement('label'),
+            c = document.createElement('input');
+          c.type = 'checkbox';
+          l.append(c, ' I have read the reference resume and cover letter, and everything in them is true for me.');
+          const use = document.createElement('button');
+          use.className = 'secondary';
+          use.textContent = 'Use the reference files and save their content as my verified knowledge';
+          use.onclick = guard(async () => {
+            if (!c.checked) throw Error('Tick the statement first. Without it the normal tailored resume is used.');
+            if (!tailored?.reference) throw Error('The reference is no longer in memory. Click Generate answers first.');
+            const { profile = {} } = await chrome.storage.local.get('profile');
+            const done = buildConfirmed(tailored.reference, profile);
+            for (const k of done.facts) if (!memory.knowledge.includes(k) && memory.knowledge.length < 200) memory.knowledge.push(k);
+            await saveMemory();
+            showMemory();
+            tailored = {
+              ...tailored,
+              resume: done.resume,
+              cover: done.cover || tailored.cover,
+              removed: [],
+              figures: [],
+              check: [],
+              gaps: [],
+              reference: null,
+              confirmed: true,
+            };
+            fields.forEach((x, k) => {
+              const att = answers[k]?.tailored ? tailoredFor(x) : null;
+              if (att)
+                answers[k] = {
+                  value: att.name,
+                  note: 'Reference confirmed by you as true and saved to your verified knowledge. View the file, then tick Approve for filling.',
+                  verified: true,
+                  approved: false,
+                  hold: true,
+                  tailored: true,
+                };
+            });
+            logStatus('Reference confirmed by the user · ' + done.facts.length + ' knowledge lines');
+            render();
+            status('The confirmed files replaced the tailored files. View them, then tick Approve for filling.');
+          }, true);
+          all.append(lead, l, use);
+          box.append(all);
+        }
       }
       // Review step: left-out skills, certifications and languages that the user really has can be confirmed here.
       // The list also takes what the reference example used, so one look at the example is enough to confirm what is true.
-      const claims = isResumeField(f)
-        ? [...new Set([...tailored.removed, ...(tailored.reference?.missing || [])])].filter((x) =>
-            /^(skill|certification|language): /.test(x),
-          )
-        : [];
+      const claims =
+        isResumeField(f) && !tailored.confirmed
+          ? [...new Set([...tailored.removed, ...(tailored.reference?.missing || [])])].filter((x) =>
+              /^(skill|certification|language): /.test(x),
+            )
+          : [];
       if (claims.length) {
         const confirmBox = document.createElement('div');
         confirmBox.className = 'checkbox-choices tailor-confirm';

@@ -368,3 +368,7 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - A tick box beside its own text is named by that text; a hidden error message next to a field is no longer taken as its label ("A phone number is required").
 - Tick boxes that sit beside plain text with no label element are read as one question with its options ("Where did you hear about this job opportunity?"), not as separate boxes named by an internal name ("section_…_question_1 (1 of 6)").
 - Tests: `section-names.test.js`.
+
+### v0.4.98
+- The reference resume and cover letter can be used after the user confirms them. Once the reference is opened, the resume card shows what it contains beyond the profile and one statement: "I have read the reference resume and cover letter, and everything in them is true for me." With the statement ticked, the same content is written as clean files that replace the tailored files (still waiting for Approve for filling), and its skills, certifications, languages, experience, education and summary are saved in Memory knowledge. Without the tick nothing changes and the normal tailored resume is used.
+- Tests: `tailor.test.js` extended.
