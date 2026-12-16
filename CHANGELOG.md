@@ -372,3 +372,7 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 ### v0.4.98
 - The reference resume and cover letter can be used after the user confirms them. Once the reference is opened, the resume card shows what it contains beyond the profile and one statement: "I have read the reference resume and cover letter, and everything in them is true for me." With the statement ticked, the same content is written as clean files that replace the tailored files (still waiting for Approve for filling), and its skills, certifications, languages, experience, education and summary are saved in Memory knowledge. Without the tick nothing changes and the normal tailored resume is used.
 - Tests: `tailor.test.js` extended.
+
+### v0.4.99
+- When a tailored or confirmed reference file has been attached to a form, a copy is saved to the Downloads folder, or to a folder inside it set in Profile ("Folder for a copy of each tailored file that was attached"). One copy per file. New permission: downloads.
+- Tests: `tailor.test.js` extended.
