@@ -70,6 +70,16 @@ let tailorConfig = { on: false, prompt: null, folder: '' },
 const tailoredFor = (f) =>
   // Only files the user confirmed are ever attached. They stay for the whole application, whatever is rescanned.
   tailored?.confirmed ? (isResumeField(f) ? tailored.resume : isCoverField(f) ? tailored.cover : null) : null;
+// A resume or cover letter upload that tailoring may write for. One that already holds a file from the site (the site's own saved
+// resume) counts too, except the autofill import: only a file the user confirmed for this job ever replaces a file on the site.
+const tailorTarget = (f) => (isResumeField(f) || isCoverField(f)) && (!f.existing || !f.question.startsWith('Resume import — '));
+const swapFile = (f, i) =>
+  !!f.existing &&
+  f.type === 'file' &&
+  !f.question.startsWith('Resume import — ') &&
+  !!answers[i]?.tailored &&
+  !!tailoredFor(f) &&
+  f.existingValue !== tailoredFor(f).name;
 const attachmentFor = (f) => tailoredFor(f) || (isResumeField(f) ? resumeAttachment : isCoverField(f) ? coverAttachment : null);
 function openAttachment(att) {
   const bytes = Uint8Array.from(atob(att.base64), (c) => c.charCodeAt(0));
@@ -93,16 +103,18 @@ async function clearTailorSession() {
 // Writes the resume and cover letter for this job to the user's prompt file. The result is a marked reference that is used
 // only after the user confirms that everything in it is true for them; until then the saved files stay in place.
 async function tailorFiles(profile, settings, signal, approve = false) {
-  const wanted = fields.map((f, i) => i).filter((i) => (isResumeField(fields[i]) || isCoverField(fields[i])) && !fields[i].existing);
+  const wanted = fields.map((f, i) => i).filter((i) => tailorTarget(fields[i]));
+  // The saved profile file never replaces a file that is already on the site.
+  const savedFor = (i) => (fields[i].existing ? null : isResumeField(fields[i]) ? resumeAttachment : coverAttachment);
   if (!wanted.length || typeof buildReference !== 'function') return;
   const jd = $('jd').value;
   const fallback = (text) =>
     wanted.forEach((i) => {
       if (answers[i]?.tailored) answers[i] = {};
-      const saved = isResumeField(fields[i]) ? resumeAttachment : coverAttachment;
+      const saved = savedFor(i);
       answers[i] = {
         ...(saved ? { value: saved.name, verified: true, approved: false } : {}),
-        note: text + (saved ? ' The saved file is used.' : ''),
+        note: text + (saved ? ' The saved file is used.' : fields[i].existing ? ' The file already on the site is kept.' : ''),
       };
     });
   if (!tailored?.confirmed) {
@@ -131,7 +143,7 @@ async function tailorFiles(profile, settings, signal, approve = false) {
     }
   }
   for (const i of wanted) {
-    const saved = isResumeField(fields[i]) ? resumeAttachment : coverAttachment;
+    const saved = savedFor(i);
     if (tailored.confirmed) {
       const att = tailoredFor(fields[i]);
       if (!att) continue;
@@ -148,7 +160,11 @@ async function tailorFiles(profile, settings, signal, approve = false) {
         ...(saved ? { value: saved.name, verified: true } : {}),
         note:
           'A resume and cover letter written for this job are waiting in the resume step above. Confirm them there to use them.' +
-          (saved ? ' If you approve this card first, your saved file is attached.' : ''),
+          (saved
+            ? ' If you approve this card first, your saved file is attached.'
+            : fields[i].existing
+              ? ' Until then the file already on the site is kept.'
+              : ''),
         approved: false,
         hold: true,
         tailored: true,
@@ -3074,7 +3090,8 @@ async function pageAgent(mode, ...agentArgs) {
     const attachedNow = new Set();
     // Upload fields: attach the saved resume or cover letter.
     async function fillFile(a, e, els) {
-      if (refreshed?.find((f) => f.id === a.id)?.existing) return 'Skipped existing file';
+      // A file already on the site is replaced only by a file the user confirmed for this job (a.replace).
+      if (!a.replace && refreshed?.find((f) => f.id === a.id)?.existing) return 'Skipped existing file';
       if (a.question.startsWith('Resume import — ')) {
         if (!e || !a.attachment) return 'Resume import unavailable';
         const trigger = e,
@@ -3989,6 +4006,7 @@ function availabilityDate(f, info) {
 }
 function overwriting(f, i) {
   const v = $('answer' + i)?.value ?? '';
+  if (swapFile(f, i)) return true;
   return replaceable(f) && (!!answers[i]?.userEdited || !!answers[i]?.picked) && !!v.trim() && v !== (f.existingValue || '');
 }
 function confirmable(f) {
@@ -4004,7 +4022,7 @@ function renderTailorStep() {
   const draft = !!tailored && !tailored.confirmed && tailored.jd === $('jd').value && idx.some((i) => answers[i]?.tailored);
   box.hidden = !(
     tailored?.confirmed ||
-    (tailorConfig.on && tailorConfig.prompt && typeof buildReference === 'function' && (draft || idx.some((i) => !fields[i].existing)))
+    (tailorConfig.on && tailorConfig.prompt && typeof buildReference === 'function' && (draft || idx.some((i) => tailorTarget(fields[i]))))
   );
   if (box.hidden) return;
   const head = document.createElement('p');
@@ -4033,7 +4051,9 @@ function renderTailorStep() {
     return;
   }
   if (!draft) {
-    note.textContent = 'Your saved files will be used for this form.';
+    note.textContent = idx.some((i) => !fields[i].existing)
+      ? 'Your saved files will be used for this form.'
+      : 'The file already on the site is kept. A resume written and confirmed here replaces it.';
     button('Tailor resume and cover letter for this job', async (signal) => {
       tailorChoice = 'tailor';
       const { profile = {}, settings = {} } = await chrome.storage.local.get(['profile', 'settings']);
@@ -4148,15 +4168,17 @@ function render() {
         : f.type === 'file'
           ? f.media
             ? 'Video or audio answer: record or upload it on the site yourself. ApplyPilot does not fill it.'
-            : tailoredFor(f)
-              ? ''
-              : attachmentFor(f)
-                ? 'Saved ' + (isCoverField(f) ? 'cover letter' : 'resume') + ' attachment; approve to fill.'
-                : isCoverField(f)
-                  ? 'Attach file manually or save a cover letter file in Profile.'
-                  : isResumeField(f)
-                    ? 'Attach file manually or save a resume in Profile.'
-                    : 'Attach this file on the site yourself. ApplyPilot only attaches your resume and cover letter.'
+            : f.existing && !swapFile(f, i)
+              ? 'A file is already attached on the site and is kept.'
+              : tailoredFor(f)
+                ? ''
+                : attachmentFor(f)
+                  ? 'Saved ' + (isCoverField(f) ? 'cover letter' : 'resume') + ' attachment; approve to fill.'
+                  : isCoverField(f)
+                    ? 'Attach file manually or save a cover letter file in Profile.'
+                    : isResumeField(f)
+                      ? 'Attach file manually or save a resume in Profile.'
+                      : 'Attach this file on the site yourself. ApplyPilot only attaches your resume and cover letter.'
           : confirmable(f)
             ? groupDraftable(f)
               ? 'Review suggested choices and individually approve.'
@@ -4200,9 +4222,15 @@ function render() {
         input.append(op);
       }
     }
-    input.value = f.existing ? (a.userEdited && a.value && replaceable(f) ? a.value : f.existingValue || a.value || '') : a.value || '';
+    input.value = swapFile(f, i)
+      ? a.value
+      : f.existing
+        ? a.userEdited && a.value && replaceable(f)
+          ? a.value
+          : f.existingValue || a.value || ''
+        : a.value || '';
     input.id = 'answer' + i;
-    input.disabled = f.existing && !replaceable(f);
+    input.disabled = f.existing && !replaceable(f) && !swapFile(f, i);
     input.readOnly = f.type === 'file';
     if (f.type === 'checkbox-group') {
       input.hidden = true;
@@ -4257,7 +4285,10 @@ function render() {
     label.append(check, ' Approve for filling');
     box.append(label);
     check.checked =
-      !!a.approved && !input.disabled && !!input.value && (!f.existing || (!!a.userEdited && input.value !== (f.existingValue || '')));
+      !!a.approved &&
+      !input.disabled &&
+      !!input.value &&
+      (!f.existing || swapFile(f, i) || (!!a.userEdited && input.value !== (f.existingValue || '')));
     check.onchange = () => {
       a.picked = check.checked;
       if (f.existing && check.checked && !overwriting(f, i)) {
@@ -4999,7 +5030,8 @@ $('scan').onclick = guard(async (signal) => {
   const found = await rescan(t);
   const r = found.result;
   // A resume or cover letter upload on the form: the user chooses between tailored files and the saved ones before generating.
-  const uploads = fields.some((f) => (isResumeField(f) || isCoverField(f)) && !f.existing);
+  const uploads = fields.some(tailorTarget);
+  const empty = fields.some((f) => (isResumeField(f) || isCoverField(f)) && !f.existing);
   const again = !!tailored && (tailored.confirmed || tailored.jd === $('jd').value);
   if (again && uploads) {
     // A rescan of the same application: what was written or confirmed before is kept, and nothing is asked again.
@@ -5020,7 +5052,8 @@ $('scan').onclick = guard(async (signal) => {
     status(fields.length + ' fields detected');
     if (
       confirm(
-        'This form has a resume or cover letter upload.\n\nTailor your resume and cover letter for this job?\n\nOK: write them now. You read and confirm them before they are used.\nCancel: use the files saved in your profile.',
+        'This form has a resume or cover letter upload.\n\nTailor your resume and cover letter for this job?\n\nOK: write them now. You read and confirm them before they are used.\n' +
+          (empty ? 'Cancel: use the files saved in your profile.' : 'Cancel: keep the file that is already on the site.'),
       )
     ) {
       tailorChoice = 'tailor';
@@ -5036,7 +5069,12 @@ $('scan').onclick = guard(async (signal) => {
       );
     } else {
       tailorChoice = 'saved';
-      status(fields.length + ' fields detected · Your saved resume and cover letter will be used. Click Generate answers.');
+      status(
+        fields.length +
+          ' fields detected · ' +
+          (empty ? 'Your saved resume and cover letter will be used.' : 'The file already on the site is kept.') +
+          ' Click Generate answers.',
+      );
     }
     return;
   }
@@ -5161,8 +5199,8 @@ $('questionFilter').addEventListener('change', applyQuestionFilter);
 let bulkApproval = null;
 function updateBulkApproval() {
   const eligible = fields
-    .map((f, i) => ({ f, c: $('approve' + i), v: $('answer' + i) }))
-    .filter(({ f, c, v }) => c && !c.disabled && v?.value.trim() && v.value !== '[]' && !f.existing);
+    .map((f, i) => ({ f, i, c: $('approve' + i), v: $('answer' + i) }))
+    .filter(({ f, i, c, v }) => c && !c.disabled && v?.value.trim() && v.value !== '[]' && (!f.existing || swapFile(f, i)));
   const checked = eligible.filter(({ c }) => c.checked).length;
   const state = eligible.length && checked === eligible.length ? true : eligible.length && checked === 0 ? false : null;
   for (const [id, value] of [
@@ -5569,7 +5607,7 @@ async function generate(auto = false, signal, retryOnly = false, autoRetried = f
   const pending = [];
   answers = fields.map((f, i) => {
     if (retryOnly && !retryIds.has(i)) return answers[i] || {};
-    if ((isResumeField(f) || isCoverField(f)) && !f.existing) return answers[i] || {};
+    if ((isResumeField(f) || isCoverField(f)) && (!f.existing || answers[i]?.tailored)) return answers[i] || {};
     {
       const cd = answers[i]?.userEdited ? null : countryDefault(f, profile.info || '');
       if (cd) {
@@ -5874,6 +5912,7 @@ async function fill(verifiedOnly = false, signal) {
             options: f.options,
             manual: f.manual,
             ...(f.existing || answers[i]?.picked ? { overwrite: true } : {}),
+            ...(swapFile(f, i) ? { replace: true } : {}),
             ...(f.datePicker ? { datePicker: true } : {}),
             ...(attachmentFor(f) ? { attachment: attachmentFor(f), ...(isCoverField(f) ? { cover: true } : {}) } : {}),
             ...(() => {
