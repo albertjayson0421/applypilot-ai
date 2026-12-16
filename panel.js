@@ -64,7 +64,9 @@ const isCoverField = (f) =>
   !/\b(resumes?|résumés?|cvs?|curriculum vitae)\b/i.test(f.question);
 // Tailored files (tailor.js) are kept in memory for one job description and take the place of the saved files for that job.
 let tailorConfig = { on: false, prompt: null, folder: '' },
-  tailored = null;
+  tailored = null,
+  // The user's answer to the question asked after a scan: 'tailor', 'saved', or null when it was not asked.
+  tailorChoice = null;
 const tailoredFor = (f) =>
   tailored && tailored.jd === $('jd').value ? (isResumeField(f) ? tailored.resume : isCoverField(f) ? tailored.cover : null) : null;
 const attachmentFor = (f) => tailoredFor(f) || (isResumeField(f) ? resumeAttachment : isCoverField(f) ? coverAttachment : null);
@@ -83,7 +85,7 @@ function showTailor(message = '', state = '') {
 }
 async function tailorFiles(profile, settings, signal, approve) {
   const wanted = fields.map((f, i) => i).filter((i) => (isResumeField(fields[i]) || isCoverField(fields[i])) && !fields[i].existing);
-  if (!tailorConfig.on || !wanted.length || typeof buildTailored !== 'function') return;
+  if (!tailorConfig.on || tailorChoice === 'saved' || !wanted.length || typeof buildTailored !== 'function') return;
   const jd = $('jd').value;
   const fallback = (text) =>
     wanted.forEach((i) => {
@@ -4790,10 +4792,41 @@ async function rescan(t) {
   });
   return found;
 }
-$('scan').onclick = guard(async () => {
+$('scan').onclick = guard(async (signal) => {
   const t = await tab();
   const found = await rescan(t);
   const r = found.result;
+  tailorChoice = null;
+  // A resume or cover letter upload on the form: the user chooses between tailored files and the saved ones before generating.
+  if (
+    tailorConfig.on &&
+    tailorConfig.prompt &&
+    typeof buildTailored === 'function' &&
+    fields.some((f) => (isResumeField(f) || isCoverField(f)) && !f.existing)
+  ) {
+    status(fields.length + ' fields detected');
+    if (
+      confirm(
+        'This form has a resume or cover letter upload.\n\nTailor your resume and cover letter for this job?\n\nOK: write tailored files now.\nCancel: use the files saved in your profile.',
+      )
+    ) {
+      tailorChoice = 'tailor';
+      const { profile = {}, settings = {} } = await chrome.storage.local.get(['profile', 'settings']);
+      await tailorFiles(profile, settings, signal || new AbortController().signal, false);
+      render();
+      status(
+        fields.length +
+          ' fields detected · ' +
+          (tailored
+            ? 'Tailored files are ready: view them on their cards. Then click Generate answers.'
+            : 'The files were not tailored; see the note on the upload card. Then click Generate answers.'),
+      );
+    } else {
+      tailorChoice = 'saved';
+      status(fields.length + ' fields detected · Your saved resume and cover letter will be used. Click Generate answers.');
+    }
+    return;
+  }
   status(
     fields.length +
       ' fields detected' +
@@ -4804,7 +4837,7 @@ $('scan').onclick = guard(async () => {
           '; click Grant embedded form access, then scan again.'
         : ''),
   );
-});
+}, true);
 // Questions that the site adds while the form is being filled (for example a follow-up shown after choosing "No"): find them without a manual rescan, draft them, and in one-click mode fill them too.
 async function followUp(auto, signal, round = 0) {
   if (signal?.aborted || !fields.length || round > 2) return;

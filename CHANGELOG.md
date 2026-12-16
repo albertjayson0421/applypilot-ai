@@ -380,3 +380,7 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 ### v0.4.100
 - A tick list is no longer named by an option the site keeps hidden ("1212" on a Predictive Index page). When the list has no heading of its own, the text block just before it is the question ("Please read the list of words below and check those that …").
 - Tests: `section-names.test.js` extended.
+
+### v0.4.101
+- After Scan form, when the form has an empty resume or cover letter upload and tailoring is set up, ApplyPilot asks whether to tailor the files for this job. OK writes the tailored files straight away; Cancel keeps the saved profile files for this scan, and Generate does not tailor. Forms without such an upload are not asked.
+- Tests: `tailor.test.js` extended.
