@@ -405,3 +405,9 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 ### v0.4.105
 - Scanning a job description also deletes the confirmed files and content of the previous application.
 - Tests: `tailor.test.js` extended.
+
+### v0.4.106
+- A field is no longer named by invisible text: a decorative legend holding only a zero-width space gave "​ (1 of 5)" for First Name, Last Name, LinkedIn, Phone and salary on a Dover form. The visible label above the box is used.
+- A choice question is no longer named by its first option ("Yes", "ASAP"): the text inside an option's own label is not a heading.
+- Files confirmed in the resume step need no second approval: Generate & fill attaches them like a saved resume.
+- Tests: `section-names.test.js`, `tailor.test.js`.

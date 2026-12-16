@@ -92,7 +92,7 @@ async function clearTailorSession() {
 }
 // Writes the resume and cover letter for this job to the user's prompt file. The result is a marked reference that is used
 // only after the user confirms that everything in it is true for them; until then the saved files stay in place.
-async function tailorFiles(profile, settings, signal) {
+async function tailorFiles(profile, settings, signal, approve = false) {
   const wanted = fields.map((f, i) => i).filter((i) => (isResumeField(fields[i]) || isCoverField(fields[i])) && !fields[i].existing);
   if (!wanted.length || typeof buildReference !== 'function') return;
   const jd = $('jd').value;
@@ -137,10 +137,10 @@ async function tailorFiles(profile, settings, signal) {
       if (!att) continue;
       answers[i] = {
         value: att.name,
-        note: 'Confirmed by you for this application. View it in the resume step above, then tick Approve for filling.',
+        // The user's confirmation in the resume step was the review: from here the file is approved like a saved one.
+        note: 'Confirmed by you for this application.',
         verified: true,
-        approved: false,
-        hold: true,
+        approved: !!approve,
         tailored: true,
       };
     } else
@@ -1126,6 +1126,8 @@ async function pageAgent(mode, ...agentArgs) {
           (h) =>
             !members.some((x) => h.contains(x) || x.contains(h) || Array.from(x.labels || []).includes(h)) &&
             !h.querySelector('input,select,textarea') &&
+            // The text of an option (a span inside the option's own label) is not the heading.
+            !members.some((x) => x.closest('label')?.contains(h) || Array.from(x.labels || []).some((l) => l.contains(h))) &&
             // An option the site keeps hidden is not the heading.
             h.getClientRects().length,
         );
@@ -1409,9 +1411,11 @@ async function pageAgent(mode, ...agentArgs) {
           )
             break;
           const l = a.querySelector('label,legend,[class*=label],[class*=Label],h1,h2,h3,h4,h5,h6,[role=heading]');
-          const text = l?.innerText?.trim();
+          // Text made only of invisible characters (a zero-width space inside a decorative legend) is not a label.
+          const seen = (t) => (t || '').replace(/[\u200B-\u200D\u2060\uFEFF]/g, '').trim();
+          const text = seen(l?.innerText);
           if (text && text.length < 500 && !genericUpload(text, x)) return text;
-          const prev = a.previousElementSibling?.innerText?.trim();
+          const prev = seen(a.previousElementSibling?.innerText);
           // A hidden neighbour (an error message waiting to be shown) is not a label.
           if (
             prev &&
@@ -3951,7 +3955,7 @@ function renderTailorStep() {
         .map((x) => x.name)
         .join(', ') +
       '. They and their content are kept, also after a rescan, until the application is submitted, Clear All, or the job description is cleared or scanned again. ' +
-      'Generate answers uses their content. Before filling, tick Approve on the upload cards.';
+      'Generate answers uses their content, and Fill attaches them like your other answers.';
     if (tailored.resume) button('View tailored resume', () => openAttachment(tailored.resume), false);
     if (tailored.cover) button('View tailored cover letter', () => openAttachment(tailored.cover), false);
     return;
@@ -4015,10 +4019,9 @@ function renderTailorStep() {
       answers[k] = att
         ? {
             value: att.name,
-            note: 'Confirmed by you for this application. View it in the resume step above, then tick Approve for filling.',
+            note: 'Confirmed by you for this application.',
             verified: true,
             approved: false,
-            hold: true,
             tailored: true,
           }
         : {};
@@ -4026,7 +4029,7 @@ function renderTailorStep() {
     seedResume();
     logStatus('Files confirmed by the user · ' + done.facts.length + ' lines kept for this application');
     render();
-    status('The confirmed files are on the upload cards. Click Generate answers; tick Approve on the upload cards before filling.');
+    status('The confirmed files are on the upload cards. Click Generate answers, then fill.');
   });
   button('Use my saved files instead', async () => {
     tailorChoice = 'saved';
