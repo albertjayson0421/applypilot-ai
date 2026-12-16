@@ -4756,11 +4756,44 @@ function showSubmitted() {
       r.textContent = 'Resume: ' + (x.resume || 'none attached by ApplyPilot');
       const w = document.createElement('span');
       w.textContent = 'Submitted: ' + new Date(x.at).toLocaleString();
-      d.append(t, u, r, w);
+      const c = document.createElement('button');
+      c.className = 'secondary';
+      c.textContent = 'Copy';
+      c.title = 'Copy job title, job description URL and resume name';
+      c.onclick = () => copySubmitted([x], c);
+      d.append(t, u, r, w, c);
       return d;
     }),
   );
 }
+// Job title, job description URL and resume name, separated by tabs: pasted into a spreadsheet they fill three cells of one row.
+const submittedLine = (x) => [x.title, x.url, x.resume].map((v) => String(v || '').replace(/[\t\r\n]+/g, ' ')).join('\t');
+async function copySubmitted(list, button) {
+  const text = list.map(submittedLine).join('\n');
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const a = document.createElement('textarea');
+    a.value = text;
+    document.body.append(a);
+    a.select();
+    const done = document.execCommand('copy');
+    a.remove();
+    if (!done) {
+      status('Could not copy to the clipboard.');
+      return;
+    }
+  }
+  const old = button.textContent;
+  button.textContent = 'Copied';
+  setTimeout(() => (button.textContent = old), 1500);
+  status(
+    list.length === 1
+      ? 'Copied: job title, job description URL, resume name.'
+      : 'Copied ' + list.length + ' rows: job title, job description URL, resume name.',
+  );
+}
+if ($('submittedCopyAll')) $('submittedCopyAll').onclick = () => copySubmitted(submitted, $('submittedCopyAll'));
 if ($('submittedClear'))
   $('submittedClear').onclick = guard(async () => {
     if (!confirm('Clear the list of submitted applications?')) return;
