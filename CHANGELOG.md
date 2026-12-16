@@ -401,3 +401,7 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - Permanent Memory is no longer sent to tailoring or changed by it.
 - Tests: `tailor.test.js` rewritten for the new flow.
 - The saved copy of an attached tailored file is named by the job title and the time it was saved ("Full Stack Engineer1765850000000.pdf"; the cover letter adds " Cover Letter"). The file attached to the form keeps its own name.
+
+### v0.4.105
+- Scanning a job description also deletes the confirmed files and content of the previous application.
+- Tests: `tailor.test.js` extended.

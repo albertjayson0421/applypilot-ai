@@ -3950,7 +3950,7 @@ function renderTailorStep() {
         .filter(Boolean)
         .map((x) => x.name)
         .join(', ') +
-      '. They and their content are kept, also after a rescan, until the application is submitted, Clear All, or the job description is cleared. ' +
+      '. They and their content are kept, also after a rescan, until the application is submitted, Clear All, or the job description is cleared or scanned again. ' +
       'Generate answers uses their content. Before filling, tick Approve on the upload cards.';
     if (tailored.resume) button('View tailored resume', () => openAttachment(tailored.resume), false);
     if (tailored.cover) button('View tailored cover letter', () => openAttachment(tailored.cover), false);
@@ -4599,6 +4599,7 @@ $('jdscan').onclick = guard(async () => {
   });
   await chrome.storage.local.set({ jd: $('jd').value });
   invalidateJD();
+  await endTailorSession();
   status('JD saved');
 });
 $('jd').onchange = () => {
@@ -4609,7 +4610,10 @@ $('clear').onclick = async () => {
   $('jd').value = '';
   invalidateJD();
   chrome.storage.local.set({ jd: '' });
-  // Clearing the job description ends the application: its confirmed files and facts go too.
+  await endTailorSession();
+};
+// Clearing the job description, or scanning a new one, ends the application: its confirmed files and facts go too.
+async function endTailorSession() {
   const had = !!tailored;
   await clearTailorSession();
   if (had) {
@@ -4619,7 +4623,7 @@ $('clear').onclick = async () => {
     seedResume();
     render();
   }
-};
+}
 $('clearall').onclick = guard(async () => {
   if (
     !confirm(
