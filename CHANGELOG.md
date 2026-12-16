@@ -438,3 +438,8 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - A confirmed submission is now detected when the form itself already carries thank-you wording. A Workable form said "Thank you for your interest in applying", so the later "Your application has been submitted successfully" was not accepted: nothing was cleared and the application was not added to Submitted applications. Wording that was on the page before the click still does not count; wording that is new after the click does.
 - Copy order for a submitted application is now: job URL, resume name, job title.
 - Tests: `url-change.test.js` extended, `submitted.test.js` updated.
+
+### v0.4.113
+- Tailoring is now offered when the form's Resume upload already holds a file from the site. On a Workable job-board form the account's saved resume was already attached, so the scan asked nothing and the resume step stayed hidden. The question and the resume step now appear; a resume you confirmed for this job replaces the site's file when you approve its card and fill.
+- Without a confirmed file the site's file is kept: the saved profile resume never replaces it, and the site's resume import is not run again.
+- Tests: `tailor-replace.test.js`.
