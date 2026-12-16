@@ -33,13 +33,16 @@ const REFERENCE_SYSTEM =
   TAILOR_SYSTEM.slice(TAILOR_SYSTEM.indexOf('JSON shape:'));
 
 function tailorMessages(promptText, profile, knowledge, jd, reference = false) {
+  // What the user confirmed goes first, so a long Memory never pushes it out of the request.
+  const lines = (knowledge || []).filter((x) => typeof x === 'string');
+  knowledge = [...lines.filter((x) => /^Confirmed /.test(x)), ...lines.filter((x) => !/^Confirmed /.test(x))];
   return [
     { role: 'system', content: reference ? REFERENCE_SYSTEM : TAILOR_SYSTEM },
     {
       role: 'user',
       content: JSON.stringify({
         styleRules: String(promptText).slice(0, 24000),
-        profile: { info: profile.info || '', resume: profile.resume || '', verifiedKnowledge: (knowledge || []).join('\n').slice(0, 6000) },
+        profile: { info: profile.info || '', resume: profile.resume || '', verifiedKnowledge: knowledge.join('\n').slice(0, 30000) },
         jobDescription: String(jd).slice(0, 16000),
       }),
     },
