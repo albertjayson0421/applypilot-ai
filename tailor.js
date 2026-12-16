@@ -417,6 +417,37 @@ function buildReference(raw, profile, knowledge, now = new Date()) {
     file: tailorRecord('REFERENCE_EXAMPLE_resume_not_for_submission.pdf', resumePdf(data, id, { banner, missing })),
     cover: data.coverLetter ? tailorRecord('REFERENCE_EXAMPLE_cover_letter_not_for_submission.pdf', coverPdf(data, id, date, banner)) : null,
     missing,
+    data,
+    removed,
+  };
+}
+
+// After the user states that everything in the reference example is true for them: the same content as clean files,
+// and the lines that record it as their verified knowledge.
+function buildConfirmed(ref, profile, now = new Date()) {
+  const data = ref.data;
+  const id = tailorIdentity(profile.info || '');
+  if (!id.name) throw Error('Tailoring: add "Full name: …" to Profile');
+  const base = id.name.trim().replace(/\s+/g, '_').replace(/[^\p{L}\p{N}_-]/gu, '');
+  const date = now.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+  const plain = (s) => String(s).replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
+  const facts = [
+    ...ref.removed.filter((x) => /^(skill|certification|language): /.test(x)).map((x) => 'Confirmed ' + x),
+    ...data.experience.map((e) =>
+      plain(
+        'Confirmed experience: ' +
+          [e.title, e.company, e.dates, e.location].filter(Boolean).join(', ') +
+          '. ' +
+          [e.overview, ...e.bullets].filter(Boolean).join(' '),
+      ).slice(0, 3000),
+    ),
+    ...data.education.map((e) => plain('Confirmed education: ' + [e.degree, e.school, e.dates, e.location].filter(Boolean).join(', '))),
+    ...(data.summary ? [plain('Confirmed summary: ' + data.summary).slice(0, 1500)] : []),
+  ];
+  return {
+    resume: tailorRecord(base + '_Resume.pdf', resumePdf(data, id)),
+    cover: data.coverLetter ? tailorRecord(base + '_Cover_Letter.pdf', coverPdf(data, id, date)) : null,
+    facts,
   };
 }
 
@@ -459,4 +490,4 @@ function buildTailored(raw, profile, knowledge, now = new Date()) {
   };
 }
 
-if (typeof module !== 'undefined') module.exports = { buildReference, tailorMessages, parseTailored, enforceFacts, buildTailored, tailorIdentity, resumePdf, coverPdf, pdfBuilder, tailorKnown };
+if (typeof module !== 'undefined') module.exports = { buildConfirmed, buildReference, tailorMessages, parseTailored, enforceFacts, buildTailored, tailorIdentity, resumePdf, coverPdf, pdfBuilder, tailorKnown };
