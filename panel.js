@@ -63,7 +63,7 @@ const isCoverField = (f) =>
   /cover[\s-]*letter|motivation(?:al)? letter|letter of (?:motivation|interest|intent)/i.test(f.question) &&
   !/\b(resumes?|résumés?|cvs?|curriculum vitae)\b/i.test(f.question);
 // Tailored files (tailor.js) are kept in memory for one job description and take the place of the saved files for that job.
-let tailorConfig = { on: false, prompt: null },
+let tailorConfig = { on: false, prompt: null, folder: '' },
   tailored = null;
 const tailoredFor = (f) =>
   tailored && tailored.jd === $('jd').value ? (isResumeField(f) ? tailored.resume : isCoverField(f) ? tailored.cover : null) : null;
@@ -5662,6 +5662,7 @@ async function fill(verifiedOnly = false, signal) {
   }
   items.forEach((a, j) => {
     if (results[j] === 'Filled') {
+      if (a.attachment && answers[a.i]?.tailored && a.attachment === tailoredFor(fields[a.i])) saveUsedFile(a.attachment);
       fields[a.i].existing = true;
       fields[a.i].existingValue = a.value;
       if (answers[a.i]) {
@@ -5931,6 +5932,55 @@ async function saveTailor() {
     render();
   }
 }
+// A folder inside Downloads: Chrome does not let an extension save anywhere else.
+const tailorFolderPath = (v) =>
+  String(v || '')
+    .replace(/^[a-z]:/i, '')
+    .split(/[\\/]+/)
+    .map((x) =>
+      x
+        .replace(/[<>:"|?*\x00-\x1f]/g, '')
+        .trim()
+        .replace(/\.+$/, ''),
+    )
+    .filter(Boolean)
+    .join('/');
+const tailorSaved = new Set();
+// Keeps a copy of a tailored file that was attached to a form. One copy per file.
+async function saveUsedFile(att) {
+  const key = att.name + '|' + att.size + '|' + att.lastModified;
+  if (tailorSaved.has(key)) return false;
+  tailorSaved.add(key);
+  const folder = tailorFolderPath(tailorConfig.folder);
+  const url = 'data:' + att.type + ';base64,' + att.base64;
+  try {
+    if (chrome.downloads?.download)
+      await chrome.downloads.download({
+        url,
+        filename: (folder ? folder + '/' : '') + att.name,
+        conflictAction: 'uniquify',
+        saveAs: false,
+      });
+    else {
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = att.name;
+      a.click();
+    }
+    logStatus('Copy saved: Downloads/' + (folder ? folder + '/' : '') + att.name);
+    return true;
+  } catch (e) {
+    tailorSaved.delete(key);
+    logStatus('Copy not saved: ' + String(e.message).slice(0, 120));
+    return false;
+  }
+}
+$('tailorFolder').onchange = async () => {
+  tailorConfig.folder = tailorFolderPath($('tailorFolder').value);
+  $('tailorFolder').value = tailorConfig.folder;
+  await chrome.storage.local.set({ tailor: tailorConfig });
+  status('Copies of attached tailored files go to Downloads' + (tailorConfig.folder ? '/' + tailorConfig.folder : '') + '.');
+};
 $('tailorOn').onchange = async () => {
   tailorConfig.on = $('tailorOn').checked;
   await saveTailor();
@@ -6012,8 +6062,9 @@ document.querySelectorAll('[data-page]').forEach(
   showResume();
   coverAttachment = (await chrome.storage.local.get('coverAttachment')).coverAttachment || null;
   showCover();
-  tailorConfig = { on: false, prompt: null, ...((await chrome.storage.local.get('tailor')).tailor || {}) };
+  tailorConfig = { on: false, prompt: null, folder: '', ...((await chrome.storage.local.get('tailor')).tailor || {}) };
   $('tailorOn').checked = !!tailorConfig.on;
+  $('tailorFolder').value = tailorConfig.folder || '';
   showTailor();
   memory = (await chrome.storage.local.get('memory')).memory || { facts: {}, knowledge: [], answers: {} };
   showMemory();
