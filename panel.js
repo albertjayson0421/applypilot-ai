@@ -2970,7 +2970,7 @@ async function pageAgent(mode, ...agentArgs) {
         f.size === (r.size ?? Math.floor((r.base64.length * 3) / 4) - (r.base64.endsWith('==') ? 2 : r.base64.endsWith('=') ? 1 : 0));
       if ([...document.querySelectorAll('input[type=file]')].some((x) => same(x.files?.[0]))) return true;
       const name = norm(r.name);
-      const candidates = document.querySelectorAll('a,button,[role=button],[title],[aria-label],span,p,div');
+      const candidates = document.querySelectorAll('a,button,[role=button],[title],[aria-label],span,p,div,b,strong,em');
       for (const x of candidates) {
         if (!x.getClientRects().length || x.closest('[aria-hidden=true], [hidden]')) continue;
         const text = norm(x.innerText || '');
@@ -3038,7 +3038,17 @@ async function pageAgent(mode, ...agentArgs) {
           /^(?:upload(?: (?:a |your )?(?:file|resume|cv))?|(?:choose|browse|select) (?:a |your )?(?:file|resume|cv)|(?:from )?(?:my |your |this )?(?:computer|device|local file)|upload from (?:my |your |this )?(?:computer|device)|local upload)$/i.test(
             localLabel(x),
           );
+        // A click that reaches a file input would open the computer's own file dialog, which a script cannot use or close: cancel it and take that input.
+        let picked = null;
+        const catchPicker = (ev) => {
+          const x = ev.target;
+          if (x?.tagName === 'INPUT' && x.type === 'file') {
+            ev.preventDefault();
+            picked = x;
+          }
+        };
         const findFile = () => {
+          if (picked?.isConnected && !picked.disabled) return picked;
           const all = Array.from(document.querySelectorAll('input[type=file]')).filter((x) => !x.disabled && !x.files?.length);
           const fresh = all.filter((x) => !before.has(x));
           if (fresh.length === 1) return fresh[0];
@@ -3049,9 +3059,12 @@ async function pageAgent(mode, ...agentArgs) {
           });
           return scoped.length === 1 ? scoped[0] : null;
         };
-        if (trigger.getAttribute('aria-expanded') !== 'true') trigger.click();
-        let chosen = null;
-        for (let n = 0; n < 12; n++) {
+        // A drop zone that holds its own file input needs no click at all.
+        const own = Array.from(trigger.querySelectorAll('input[type=file]')).filter((x) => !x.disabled);
+        let chosen = own.length === 1 ? own[0] : null;
+        window.addEventListener('click', catchPicker, true);
+        if (!chosen && trigger.getAttribute('aria-expanded') !== 'true') trigger.click();
+        for (let n = 0; n < 12 && !chosen; n++) {
           await wait(100);
           chosen = findFile();
           if (chosen) break;
@@ -3081,6 +3094,7 @@ async function pageAgent(mode, ...agentArgs) {
             break;
           }
         }
+        window.removeEventListener('click', catchPicker, true);
         if (!chosen) return 'Local import input not found; choose local file manually';
         e = chosen;
       }
@@ -3655,7 +3669,14 @@ async function pageAgent(mode, ...agentArgs) {
       results.push(
         await (async () => {
           try {
-            if (a.type === 'file' && a.attachment && attachmentEvidence(a.attachment)) return 'Filled';
+            // own: this upload is filled after a resume import, so the import's copy of the file does not count for it while its own input is still on the page and empty.
+            if (
+              a.type === 'file' &&
+              a.attachment &&
+              attachmentEvidence(a.attachment) &&
+              !(a.own && locate(a.id).some((x) => x.type === 'file' && !x.disabled && !x.files?.length))
+            )
+              return 'Filled';
 
             let els = locate(a.id);
             if (
@@ -5721,7 +5742,10 @@ async function fill(verifiedOnly = false, signal) {
     throw Error('Approve answers first');
   }
   const importing = items.find((a) => a.question.startsWith('Resume import — '));
+  // With a resume import on the page the import runs first. The form's own resume upload is filled after it, and only if it is still empty then.
+  let later = [];
   if (importing) {
+    later = items.filter((a) => a !== importing && a.type === 'file' && !a.cover && a.attachment).map((a) => ({ ...a, own: true }));
     items = [importing, ...items.filter((a) => a.type !== 'file' || a.cover)];
   } else items.sort((a, b) => Number(!!b.attachment) - Number(!!a.attachment));
   {
@@ -5760,6 +5784,19 @@ async function fill(verifiedOnly = false, signal) {
     retry.forEach((x, k) => {
       if (Array.isArray(again)) results[x.j] = again[k];
     });
+  }
+  if (later.length && !signal?.aborted) {
+    filling = { t, frameId: target.frameId };
+    let more;
+    try {
+      more = await run(t, fillPage, [later, target.frameUrl ?? target.url], target.frameId);
+    } finally {
+      filling = null;
+    }
+    if (Array.isArray(more)) {
+      items = [...items, ...later];
+      results = [...results, ...more];
+    }
   }
   items.forEach((a, j) => {
     if (results[j] === 'Filled') {

@@ -415,3 +415,9 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 ### v0.4.107
 - The saved copy of an attached tailored file is named by the job title and the local date and time: "Software Engineer-2026-12-16-11-56-34.pdf" (the cover letter: "Software Engineer Cover Letter-2026-12-16-11-56-34.pdf").
 - Tests: `tailor.test.js` updated.
+
+### v0.4.108
+- Filling no longer opens the computer's file dialog. On a Dover form the "Autofill from resume" box was clicked to find its upload, and that click opened the Windows "Open" window. A box that holds its own upload input is now filled without a click, and any click that would open the file dialog during a resume import is cancelled and its input is used.
+- With a resume import box on the page, the form's own "Resume" upload was never filled. It is now filled after the import if it is still empty, and counts as filled when the import already put the file there.
+- A file name the site shows in bold ("Resume: **name.pdf**") is recognised as an attached file.
+- Tests: `import-zone.test.js`. Live check on the Dover form in headless Chrome with a dummy PDF (nothing submitted).
