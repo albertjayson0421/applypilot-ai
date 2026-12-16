@@ -394,3 +394,10 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 ### v0.4.103
 - Tailoring sends the confirmed Memory lines first and up to 30,000 characters of Memory knowledge (was 6,000), so confirmed experience, skills and certifications are no longer cut off before they reach the model.
 - Tests: `tailor.test.js` extended.
+
+### v0.4.104
+- Tailoring is one step: the resume and cover letter are written to the prompt file and the job description, shown as marked reference files, and used only after the user ticks "I have read the reference resume and cover letter, and everything in them is true for me." Without the tick the saved files are used. The facts-only tailored file and the tick list of single skills are gone.
+- Confirmed files and their content are kept for the current application only, not in Memory. Generate answers uses the content. They survive a rescan and closing the panel, and are deleted only after a successful submission, Clear All, or clearing the job description.
+- Permanent Memory is no longer sent to tailoring or changed by it.
+- Tests: `tailor.test.js` rewritten for the new flow.
+- The saved copy of an attached tailored file is named by the job title and the time it was saved ("Full Stack Engineer1765850000000.pdf"; the cover letter adds " Cover Letter"). The file attached to the form keeps its own name.
