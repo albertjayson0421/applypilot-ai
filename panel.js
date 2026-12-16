@@ -1144,7 +1144,12 @@ async function pageAgent(mode, ...agentArgs) {
       const l = e.closest('label') || e.labels?.[0];
       const copy = l?.cloneNode(true);
       copy?.querySelectorAll('svg,input,[aria-hidden=true]').forEach((x) => x.remove());
-      return cleanCB(refs || e.getAttribute('aria-label') || copy?.textContent || e.innerText || e.value);
+      // A tick box beside its own text, with no label element (<li><input><span>Option</span></li>).
+      const beside =
+        !l && e.matches('input') && e.parentElement?.querySelectorAll('input:not([type=hidden]),select,textarea').length === 1
+          ? e.parentElement.innerText || e.parentElement.textContent
+          : '';
+      return cleanCB(refs || e.getAttribute('aria-label') || copy?.textContent || e.innerText || beside || e.value);
     };
     const cbSet = new Set(cb),
       grouped = new Set();
@@ -1371,10 +1376,12 @@ async function pageAgent(mode, ...agentArgs) {
           const text = l?.innerText?.trim();
           if (text && text.length < 500 && !genericUpload(text, x)) return text;
           const prev = a.previousElementSibling?.innerText?.trim();
+          // A hidden neighbour (an error message waiting to be shown) is not a label.
           if (
             prev &&
             prev.length < 500 &&
             !genericUpload(prev, x) &&
+            a.previousElementSibling.getClientRects().length &&
             !a.previousElementSibling.querySelector('input,textarea,select,button')
           )
             return prev;
@@ -1420,6 +1427,19 @@ async function pageAgent(mode, ...agentArgs) {
           ? a
           : t;
       };
+      // Text that sits just before a field ("Start date" before a date box, a heading before a text area), with no other field between.
+      const prevText = (x) => {
+        for (let p = x.previousElementSibling, k = 0; p && k < 4; p = p.previousElementSibling, k++) {
+          const fields = 'input:not([type=hidden]),select,textarea,button';
+          if (p.matches(fields) || p.querySelector(fields)) return '';
+          if (!p.getClientRects().length) continue;
+          const t = String(p.innerText || '')
+            .replace(/\s+/g, ' ')
+            .trim();
+          if (t) return t.length <= 150 && !genericUpload(t, x) ? t : '';
+        }
+        return '';
+      };
       const label = (x) =>
         named(x) ||
         (genericUpload(x.getAttribute('aria-label'), x) ? '' : x.getAttribute('aria-label')) ||
@@ -1440,7 +1460,19 @@ async function pageAgent(mode, ...agentArgs) {
               .trim()
               .slice(0, 500)
           : '') ||
-        x.placeholder ||
+        // A tick box beside its own text, with no label element.
+        (x.matches('input[type=checkbox],input[type=radio]') &&
+        x.parentElement &&
+        x.parentElement.querySelectorAll('input:not([type=hidden]),select,textarea').length === 1
+          ? String(x.parentElement.innerText || '')
+              .replace(/\s+/g, ' ')
+              .trim()
+              .slice(0, 500)
+          : '') ||
+        // A placeholder the browser never shows (date, time and similar boxes) is not the field's name.
+        (/^(?:date|time|month|week|datetime-local|color|range|file|checkbox|radio)$/.test(x.type) ? '' : x.placeholder) ||
+        // An upload control keeps its own naming rules: the text before it is often the attached file's name.
+        (x.type === 'file' ? '' : prevText(x)) ||
         x.name ||
         x.id;
       const groupLabel = (x, t) => {
@@ -1486,7 +1518,7 @@ async function pageAgent(mode, ...agentArgs) {
             .split(',')
             .every((t) => /^\s*(?:video|audio)\/|^\s*\.(?:mp4|mpg|mpeg|avi|mov|mkv|wmv|ogv|webm|flv|m4v|mp3|wav|m4a)\b/i.test(t));
         const junk =
-          /^(?:unlabeled field|skip|record(?: (?:a )?(?:video|audio))?|re-?record|redo|retake|cancel|stop|upload(?: (?:a )?(?:file|video|audio))?|browse)$/i.test(
+          /^(?:unlabeled field|null|undefined|skip|record(?: (?:a )?(?:video|audio))?|re-?record|redo|retake|cancel|stop|upload(?: (?:a )?(?:file|video|audio))?|browse)$/i.test(
             question.trim(),
           );
         if (isMedia && (junk || !el.getClientRects().length)) {
@@ -2231,8 +2263,24 @@ async function pageAgent(mode, ...agentArgs) {
         }
         return '';
       };
+      // The heading the field sits under ("Work History", "Education"): the nearest one before it, going up through its containers.
+      const heading = (e) => {
+        const fields = 'input:not([type=hidden]),select,textarea';
+        for (let a = e, d = 0; a && d < 14 && a !== document.body; a = a.parentElement, d++)
+          for (let p = a.previousElementSibling, k = 0; p && k < 6; p = p.previousElementSibling, k++) {
+            if (!p.getClientRects().length) continue;
+            const h = p.matches('h1,h2,h3,h4,h5,h6,legend,[role=heading]') ? p : p.querySelector('h1,h2,h3,h4,h5,h6,legend,[role=heading]');
+            if (h) {
+              const n = txt(h.innerText || h.textContent).replace(/\s*\*$/, '');
+              return n && n.length <= 80 ? n : '';
+            }
+            if (p.matches(fields) || p.querySelector(fields)) break;
+          }
+        return '';
+      };
       for (const [name, join] of [
         [block, (n, q) => n + ' — ' + q],
+        [heading, (n, q) => n + ' — ' + q],
         [
           (e) => {
             const n = refText(e, 'aria-describedby');

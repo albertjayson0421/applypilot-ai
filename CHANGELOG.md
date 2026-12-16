@@ -360,3 +360,11 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 ### v0.4.96
 - After the reference example is opened, the tick list on the resume card also shows the skills, certifications and languages the reference used that the profile does not show. Ticked items are saved in Memory knowledge and the tailored resume is rewritten with them.
 - Tests: `tailor.test.js` extended.
+
+### v0.4.97
+- Same-named fields under different headings are named by their heading ("Education — Summary", "Work History — Summary (1 of 3)"), so an education box no longer gets an experience answer (Breezy).
+- A date box is named by the text before it ("Start date"), not by a placeholder the browser never shows ("Company").
+- A text area with no label or placeholder is named by the heading before it ("Experience Summary"), not by its internal name ("cSummary").
+- A tick box beside its own text is named by that text; a hidden error message next to a field is no longer taken as its label ("A phone number is required").
+- Tick boxes that sit beside plain text with no label element are read as one question with its options ("Where did you hear about this job opportunity?"), not as separate boxes named by an internal name ("section_…_question_1 (1 of 6)").
+- Tests: `section-names.test.js`.
