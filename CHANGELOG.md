@@ -421,3 +421,11 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - With a resume import box on the page, the form's own "Resume" upload was never filled. It is now filled after the import if it is still empty, and counts as filled when the import already put the file there.
 - A file name the site shows in bold ("Resume: **name.pdf**") is recognised as an attached file.
 - Tests: `import-zone.test.js`. Live check on the Dover form in headless Chrome with a dummy PDF (nothing submitted).
+
+### v0.4.110
+- After a submission that the website confirms, the status shows the job title, the job description URL and the resume name, and the application is added to a new list "05 · Submitted applications" on the Apply page (newest first, kept on this computer, with a Clear button).
+- Job description URL: the address of the page read with "Scan job description"; for a pasted job description, the form's address. Resume name: the file ApplyPilot attached (the saved copy's name for a tailored file).
+- v0.4.109 (Google Sheet log) was withdrawn; this version is built on v0.4.108.
+- An upload with no label is named by the first line of its own drop zone when that text says what the file is. On a Zoho Recruit form the "Upload your resume or drag and drop it here" box was named "rec-easyresume_file", so the resume was not attached there.
+- When a page has two resume uploads (an autofill box and the form's own Resume field), both are filled in the same run; a second fill does not attach again.
+- Tests: `submitted.test.js`, `upload-zone-name.test.js`. Live check on the Zoho Recruit form in headless Chrome with a dummy PDF (nothing submitted).

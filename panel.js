@@ -1480,6 +1480,42 @@ async function pageAgent(mode, ...agentArgs) {
         }
         return '';
       };
+      // An upload with no label at all: the text of its own drop zone, when that text says what the file is ("Upload your resume or drag and drop it here").
+      const zoneText = (x) => {
+        if (x.type !== 'file') return '';
+        for (let a = x.parentElement, d = 0; a && d < 4; a = a.parentElement, d++) {
+          if (a.querySelectorAll('input:not([type=hidden]),textarea,select,button').length > 1) break;
+          // First line of the zone: text up to the first block that follows some text (file-type notes, the attached file's name).
+          let line = '';
+          const walk = (n) => {
+            // Two elements side by side with no words between them are separate pieces (a label and a file name), not one sentence.
+            let afterElement = false;
+            for (const c of n.childNodes) {
+              if (c.nodeType === 3) {
+                line += c.textContent;
+                if (c.textContent.trim()) afterElement = false;
+              } else if (c.nodeType === 1 && !/^(?:SCRIPT|STYLE|SVG|INPUT|SELECT|TEXTAREA)$/i.test(c.tagName)) {
+                const block = /^(?:P|DIV|BR|UL|OL|LI|H[1-6]|SECTION|TABLE)$/.test(c.tagName);
+                if ((block || afterElement) && line.trim()) return true;
+                afterElement = true;
+                if (walk(c) || (block && line.trim())) return true;
+              }
+            }
+            return false;
+          };
+          walk(a);
+          const t = line.replace(/\s+/g, ' ').trim();
+          if (!t) continue;
+          const short = t.slice(0, 120);
+          // A line that holds a file name is the attached file, not a name for the field.
+          return /\b(resumes?|résumés?|cvs?|curriculum vitae|cover letter)\b/i.test(short) &&
+            !/\.(?:pdf|docx?|rtf|odt|txt|pages)\b/i.test(short) &&
+            !genericUpload(short, x)
+            ? short
+            : '';
+        }
+        return '';
+      };
       const label = (x) =>
         named(x) ||
         (genericUpload(x.getAttribute('aria-label'), x) ? '' : x.getAttribute('aria-label')) ||
@@ -1513,6 +1549,7 @@ async function pageAgent(mode, ...agentArgs) {
         (/^(?:date|time|month|week|datetime-local|color|range|file|checkbox|radio)$/.test(x.type) ? '' : x.placeholder) ||
         // An upload control keeps its own naming rules: the text before it is often the attached file's name.
         (x.type === 'file' ? '' : prevText(x)) ||
+        zoneText(x) ||
         x.name ||
         x.id;
       const groupLabel = (x, t) => {
@@ -3025,6 +3062,8 @@ async function pageAgent(mode, ...agentArgs) {
           ? !validOption(x.selectedOptions[0])
           : ['INPUT', 'TEXTAREA'].includes(x.tagName) && !String(x.value || '').trim());
     }
+    // Files attached during this run: a second upload for the same file (an autofill box and the form's own Resume field) is still filled.
+    const attachedNow = new Set();
     // Upload fields: attach the saved resume or cover letter.
     async function fillFile(a, e, els) {
       if (refreshed?.find((f) => f.id === a.id)?.existing) return 'Skipped existing file';
@@ -3178,6 +3217,7 @@ async function pageAgent(mode, ...agentArgs) {
       const dt = new DataTransfer();
       dt.items.add(file);
       e.files = dt.files;
+      attachedNow.add(r.name);
       e.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
       e.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
       const attached = await waitForAttachment(r);
@@ -3669,12 +3709,15 @@ async function pageAgent(mode, ...agentArgs) {
       results.push(
         await (async () => {
           try {
-            // own: this upload is filled after a resume import, so the import's copy of the file does not count for it while its own input is still on the page and empty.
+            // A file already on the page counts as attached, except for an upload filled after a resume import or after another upload of this run got the same file: its own empty input is filled.
             if (
               a.type === 'file' &&
               a.attachment &&
               attachmentEvidence(a.attachment) &&
-              !(a.own && locate(a.id).some((x) => x.type === 'file' && !x.disabled && !x.files?.length))
+              !(
+                (a.own || attachedNow.has(a.attachment.name)) &&
+                locate(a.id).some((x) => x.type === 'file' && !x.disabled && !x.files?.length)
+              )
             )
               return 'Filled';
 
@@ -4671,8 +4714,61 @@ async function clearApplication() {
   questionPrompts.clear();
   $('jobPrompt').value = '';
   $('submitanyway').hidden = true;
+  appliedResume = '';
   render();
 }
+// One submitted application: job description URL, resume name, job title. A job description read with "Scan job description" starts with the page title and its address.
+function submittedItem({ jd, formUrl, resume, title, pageTitle }) {
+  const lines = String(jd || '')
+    .split('\n')
+    .map((x) => x.trim());
+  const jdUrl = /^https?:\/\/\S+$/.test(lines[1] || '') ? lines[1] : '';
+  const clean = (v) =>
+    String(v || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 300);
+  return {
+    url: jdUrl || String(formUrl || ''),
+    resume: clean(resume),
+    title: clean(title || (jdUrl ? lines[0] : '') || pageTitle),
+    at: Date.now(),
+  };
+}
+function showSubmitted() {
+  const box = $('submittedList');
+  if (!box) return;
+  $('submittedPanel').hidden = !submitted.length;
+  box.replaceChildren(
+    ...submitted.map((x) => {
+      const d = document.createElement('div');
+      d.className = 'submitted-item';
+      const t = document.createElement('strong');
+      t.textContent = x.title || 'Job title not known';
+      const u = document.createElement(/^https?:\/\//.test(x.url) ? 'a' : 'span');
+      u.textContent = x.url || 'Job description URL not known';
+      if (u.tagName === 'A') {
+        u.href = x.url;
+        u.target = '_blank';
+        u.rel = 'noopener noreferrer';
+      }
+      const r = document.createElement('span');
+      r.textContent = 'Resume: ' + (x.resume || 'none attached by ApplyPilot');
+      const w = document.createElement('span');
+      w.textContent = 'Submitted: ' + new Date(x.at).toLocaleString();
+      d.append(t, u, r, w);
+      return d;
+    }),
+  );
+}
+if ($('submittedClear'))
+  $('submittedClear').onclick = guard(async () => {
+    if (!confirm('Clear the list of submitted applications?')) return;
+    submitted = [];
+    await chrome.storage.local.set({ submitted });
+    showSubmitted();
+    status('Submitted applications list cleared.');
+  });
 async function submitApplication(force) {
   const t = await tab();
   $('submitanyway').hidden = true;
@@ -4768,11 +4864,28 @@ async function submitApplication(force) {
       }
     }
   if (done) {
+    // The record of this application is read before its data is cleared.
+    const item = submittedItem({
+      jd: $('jd').value,
+      formUrl: target?.url || t.url,
+      resume: appliedResume,
+      title: tailored?.title,
+      pageTitle: t.title,
+    });
     await clearApplication();
+    submitted = [item, ...submitted].slice(0, 200);
+    await chrome.storage.local.set({ submitted });
+    showSubmitted();
     status(
       'Submitted successfully: the website shows "' +
         done.confirmation +
-        '". Job description, answers and approvals were cleared automatically. Ready for a new job.',
+        '". Job description, answers and approvals were cleared automatically. Ready for a new job.' +
+        '\nJob title: ' +
+        (item.title || 'not known') +
+        '\nJob description URL: ' +
+        (item.url || 'not known') +
+        '\nResume: ' +
+        (item.resume || 'no resume file was attached by ApplyPilot'),
     );
     return;
   }
@@ -5800,6 +5913,9 @@ async function fill(verifiedOnly = false, signal) {
   }
   items.forEach((a, j) => {
     if (results[j] === 'Filled') {
+      if (a.attachment && !a.cover)
+        appliedResume =
+          tailorSavedNames.get(a.attachment.name + '|' + a.attachment.size + '|' + a.attachment.lastModified) || a.attachment.name;
       if (a.attachment && answers[a.i]?.tailored && a.attachment === tailoredFor(fields[a.i])) saveUsedFile(a.attachment);
       fields[a.i].existing = true;
       fields[a.i].existingValue = a.value;
@@ -6083,7 +6199,11 @@ const tailorFolderPath = (v) =>
     )
     .filter(Boolean)
     .join('/');
-const tailorSaved = new Set();
+const tailorSaved = new Set(),
+  tailorSavedNames = new Map();
+// Name of the resume file attached for the current application (the saved copy's name when a copy was saved).
+let appliedResume = '',
+  submitted = [];
 // Keeps a copy of a tailored file that was attached to a form. One copy per file.
 async function saveUsedFile(att) {
   const key = att.name + '|' + att.size + '|' + att.lastModified;
@@ -6124,6 +6244,8 @@ async function saveUsedFile(att) {
       a.click();
     }
     logStatus('Copy saved: Downloads/' + (folder ? folder + '/' : '') + name);
+    tailorSavedNames.set(key, name);
+    if (att !== tailored?.cover) appliedResume = name;
     return true;
   } catch (e) {
     tailorSaved.delete(key);
@@ -6223,6 +6345,8 @@ document.querySelectorAll('[data-page]').forEach(
   $('tailorFolder').value = tailorConfig.folder || '';
   {
     // Confirmed files and facts of an application that is still open.
+    submitted = (await chrome.storage.local.get('submitted')).submitted || [];
+    showSubmitted();
     const kept = (await chrome.storage.local.get('tailorSession')).tailorSession;
     if (kept?.resume) {
       tailored = { ...kept, confirmed: true };
