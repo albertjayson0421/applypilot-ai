@@ -376,3 +376,7 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 ### v0.4.99
 - When a tailored or confirmed reference file has been attached to a form, a copy is saved to the Downloads folder, or to a folder inside it set in Profile ("Folder for a copy of each tailored file that was attached"). One copy per file. New permission: downloads.
 - Tests: `tailor.test.js` extended.
+
+### v0.4.100
+- A tick list is no longer named by an option the site keeps hidden ("1212" on a Predictive Index page). When the list has no heading of its own, the text block just before it is the question ("Please read the list of words below and check those that …").
+- Tests: `section-names.test.js` extended.
