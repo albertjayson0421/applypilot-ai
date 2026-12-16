@@ -336,11 +336,19 @@ async function submitPage(click) {
 }
 function submitResult() {
   const t = String(document.body?.innerText || document.body?.textContent || '').replace(/\s+/g, ' ');
-  const m = t.match(
-    /thank(?:s| you)(?: so much| very much)? for (?:applying|your (?:application|interest|submission))|(?:your )?application (?:has been |was |is )?(?:successfully )?(?:submitted|received|sent)\b|successfully (?:submitted|applied)|we(?:'ve| have) (?:successfully )?received your application|application complete\b/i,
-  );
+  const all = [
+    ...t.matchAll(
+      /thank(?:s| you)(?: so much| very much)? for (?:applying|your (?:application|interest|submission))|(?:your )?application (?:has been |was |is )?(?:successfully )?(?:submitted|received|sent)\b|successfully (?:submitted|applied)|we(?:'ve| have) (?:successfully )?received your application|application complete\b/gi,
+    ),
+  ];
+  const m = all[0];
+  // phrases: how often each confirmation wording is on the page. A form may itself say "Thank you for your interest in applying" before anything is submitted.
+  const phrases = {};
+  for (const x of all) phrases[x[0].toLowerCase()] = (phrases[x[0].toLowerCase()] || 0) + 1;
   return {
     confirmation: m ? t.slice(m.index, m.index + 110).trim() : '',
+    phrases,
+    snippets: all.slice(0, 20).map((x) => [x[0].toLowerCase(), t.slice(x.index, x.index + 110).trim()]),
     left: [...document.querySelectorAll('[data-applypilot]')].filter(
       (e) => e.getClientRects().length || e.parentElement?.getClientRects().length,
     ).length,
@@ -4759,15 +4767,15 @@ function showSubmitted() {
       const c = document.createElement('button');
       c.className = 'secondary';
       c.textContent = 'Copy';
-      c.title = 'Copy job title, job description URL and resume name';
+      c.title = 'Copy job URL, resume name and job title';
       c.onclick = () => copySubmitted([x], c);
       d.append(t, u, r, w, c);
       return d;
     }),
   );
 }
-// Job title, job description URL and resume name, separated by tabs: pasted into a spreadsheet they fill three cells of one row.
-const submittedLine = (x) => [x.title, x.url, x.resume].map((v) => String(v || '').replace(/[\t\r\n]+/g, ' ')).join('\t');
+// Job URL, resume name and job title, separated by tabs: pasted into a spreadsheet they fill three cells of one row.
+const submittedLine = (x) => [x.url, x.resume, x.title].map((v) => String(v || '').replace(/[\t\r\n]+/g, ' ')).join('\t');
 async function copySubmitted(list, button) {
   const text = list.map(submittedLine).join('\n');
   try {
@@ -4788,9 +4796,7 @@ async function copySubmitted(list, button) {
   button.textContent = 'Copied';
   setTimeout(() => (button.textContent = old), 1500);
   status(
-    list.length === 1
-      ? 'Copied: job title, job description URL, resume name.'
-      : 'Copied ' + list.length + ' rows: job title, job description URL, resume name.',
+    list.length === 1 ? 'Copied: job URL, resume name, job title.' : 'Copied ' + list.length + ' rows: job URL, resume name, job title.',
   );
 }
 if ($('submittedCopyAll')) $('submittedCopyAll').onclick = () => copySubmitted(submitted, $('submittedCopyAll'));
@@ -4887,10 +4893,13 @@ async function submitApplication(force) {
   // Success is claimed only when the website itself shows a new confirmation message and the scanned form is gone.
   // The site may need many seconds to send the form, so keep looking; a site error (invalid fields or a new message) shortens the wait.
   let done = null;
-  if (before && !before.confirmation && !r?.disabled)
+  // Wording that was already on the page before the click is not a confirmation; wording that is new, or appears more often, is.
+  const fresh = (a) => (a?.snippets || []).find(([k]) => (a.phrases[k] || 0) > (before.phrases?.[k] || 0));
+  if (before && !r?.disabled)
     for (let n = 0, max = r?.still && (r.invalid || r.alert) ? 3 : 14; n < max && !done; n++) {
       const a = await look();
-      if (a?.confirmation && !a.left) done = a;
+      const hit = a && !a.left ? fresh(a) : null;
+      if (hit) done = { ...a, confirmation: hit[1] };
       else {
         if (n === 1 && max > 3) status('Clicked "' + info.label + '". Waiting for the website to confirm…');
         await new Promise((x) => setTimeout(x, 1200));

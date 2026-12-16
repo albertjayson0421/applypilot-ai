@@ -433,3 +433,8 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 ### v0.4.111
 - Submitted applications: a Copy button on each entry and "Copy all rows" put the job title, job description URL and resume name on the clipboard, separated by tabs (three cells of one row when pasted into a spreadsheet).
 - Tests: `submitted.test.js` extended.
+
+### v0.4.112
+- A confirmed submission is now detected when the form itself already carries thank-you wording. A Workable form said "Thank you for your interest in applying", so the later "Your application has been submitted successfully" was not accepted: nothing was cleared and the application was not added to Submitted applications. Wording that was on the page before the click still does not count; wording that is new after the click does.
+- Copy order for a submitted application is now: job URL, resume name, job title.
+- Tests: `url-change.test.js` extended, `submitted.test.js` updated.
