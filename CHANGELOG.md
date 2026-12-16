@@ -443,3 +443,7 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - Tailoring is now offered when the form's Resume upload already holds a file from the site. On a Workable job-board form the account's saved resume was already attached, so the scan asked nothing and the resume step stayed hidden. The question and the resume step now appear; a resume you confirmed for this job replaces the site's file when you approve its card and fill.
 - Without a confirmed file the site's file is kept: the saved profile resume never replaces it, and the site's resume import is not run again.
 - Tests: `tailor-replace.test.js`.
+
+### v0.4.114
+- Tailoring: when the model stops at the length limit before the resume and cover letter are finished ("finish reason: length"), ApplyPilot asks once more with twice the room (16,000 tokens, 5 minute timeout) instead of failing. Seen with a free model that writes a longer answer than the previous one. If it is cut off again, the upload card says to choose another model.
+- Tests: `tailor.test.js` extended.
