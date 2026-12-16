@@ -447,3 +447,7 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 ### v0.4.114
 - Tailoring: when the model stops at the length limit before the resume and cover letter are finished ("finish reason: length"), ApplyPilot asks once more with twice the room (16,000 tokens, 5 minute timeout) instead of failing. Seen with a free model that writes a longer answer than the previous one. If it is cut off again, the upload card says to choose another model.
 - Tests: `tailor.test.js` extended.
+
+### v0.4.115
+- Settings test and every AI request: the reason a provider gives for refusing a request is shown when the provider wraps its error in a list (Google Gemini). Before, the message was empty ("HTTP 400: "). When a provider gives no reason at all, the message says so.
+- Tests: `provider-error.test.js`.

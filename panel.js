@@ -4488,12 +4488,13 @@ async function modelRequest(messages, config, model, signal, { timeout = 30000, 
     });
     phase = 'response';
     if (!r.ok) {
-      const j = await r.json().catch(() => ({}));
+      // Some providers (Google) wrap the error object in an array.
+      const j = [await r.json().catch(() => ({}))].flat()[0] || {};
       const e = Error(
         'HTTP ' +
           r.status +
           ': ' +
-          String(j.error?.message || r.statusText)
+          String(j.error?.message || j.message || r.statusText || 'no reason given by the provider')
             .replaceAll(key, '[redacted]')
             .slice(0, 250),
       );
