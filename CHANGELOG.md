@@ -390,3 +390,7 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - The resume step sits between Scan form and Generate answers in "02 · Application": it shows whether tailored or saved files are used, and holds the buttons to tailor, view the tailored resume and cover letter, view the reference files, confirm the reference, tick left-out skills, and go back to the saved files. The upload cards keep only the file name, the note and Approve for filling.
 - "Add ticked to my verified knowledge and rewrite" rewrites the files only; it no longer generates the other answers.
 - Tests: `tailor.test.js` updated.
+
+### v0.4.103
+- Tailoring sends the confirmed Memory lines first and up to 30,000 characters of Memory knowledge (was 6,000), so confirmed experience, skills and certifications are no longer cut off before they reach the model.
+- Tests: `tailor.test.js` extended.
