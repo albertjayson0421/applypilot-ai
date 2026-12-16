@@ -421,3 +421,10 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - With a resume import box on the page, the form's own "Resume" upload was never filled. It is now filled after the import if it is still empty, and counts as filled when the import already put the file there.
 - A file name the site shows in bold ("Resume: **name.pdf**") is recognised as an attached file.
 - Tests: `import-zone.test.js`. Live check on the Dover form in headless Chrome with a dummy PDF (nothing submitted).
+
+### v0.4.109
+- Google Sheet log (Settings): after a submission that the website confirms, one row is added to your own Google Sheet: job description URL, resume name, job title. An empty tab gets a header row first. Rows go to the tab that is open in the Sheet URL.
+- Sign-in uses your own Google OAuth client ID (type "Web application") and the redirect URI shown in Settings. The access token is kept in memory only. New permission: "identity"; new site access: sheets.googleapis.com.
+- A row that cannot be written (sign-in needed, no access, offline) is kept and sent when you click Connect Google.
+- The resume name is the saved copy's name when a tailored file was attached, else the attached file's name.
+- Tests: `sheets.test.js`. Not tested against real Google sign-in or a real Sheet.

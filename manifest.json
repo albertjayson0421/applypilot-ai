@@ -1,14 +1,18 @@
 {
   "manifest_version": 3,
   "name": "ApplyPilot AI",
-  "version": "0.4.108",
+  "version": "0.4.109",
   "permissions": [
     "activeTab",
     "scripting",
     "storage",
     "sidePanel",
     "tabs",
-    "downloads"
+    "downloads",
+    "identity"
+  ],
+  "host_permissions": [
+    "https://sheets.googleapis.com/*"
   ],
   "optional_host_permissions": [
     "https://*/*"
