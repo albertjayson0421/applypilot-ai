@@ -411,3 +411,7 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - A choice question is no longer named by its first option ("Yes", "ASAP"): the text inside an option's own label is not a heading.
 - Files confirmed in the resume step need no second approval: Generate & fill attaches them like a saved resume.
 - Tests: `section-names.test.js`, `tailor.test.js`.
+
+### v0.4.107
+- The saved copy of an attached tailored file is named by the job title and the local date and time: "Software Engineer-2026-12-16-11-56-34.pdf" (the cover letter: "Software Engineer Cover Letter-2026-12-16-11-56-34.pdf").
+- Tests: `tailor.test.js` updated.

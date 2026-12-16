@@ -6053,14 +6053,24 @@ async function saveUsedFile(att) {
   if (tailorSaved.has(key)) return false;
   tailorSaved.add(key);
   const folder = tailorFolderPath(tailorConfig.folder);
-  // The copy is named by the job title and the time it was saved, for example "Full Stack Engineer1765850000000.pdf".
+  // The copy is named by the job title and the time it was saved, for example "Software Engineer-2026-12-16-11-56-34.pdf".
   const title = String(tailored?.title || '')
     .replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/\.+$/, '')
     .slice(0, 80);
-  const name = title ? title + (att === tailored?.cover ? ' Cover Letter' : '') + Date.now() + '.pdf' : att.name;
+  const d = new Date(),
+    two = (n) => String(n).padStart(2, '0');
+  const stamp = [
+    d.getFullYear(),
+    two(d.getMonth() + 1),
+    two(d.getDate()),
+    two(d.getHours()),
+    two(d.getMinutes()),
+    two(d.getSeconds()),
+  ].join('-');
+  const name = title ? title + (att === tailored?.cover ? ' Cover Letter' : '') + '-' + stamp + '.pdf' : att.name;
   const url = 'data:' + att.type + ';base64,' + att.base64;
   try {
     if (chrome.downloads?.download)
