@@ -68,7 +68,8 @@ let tailorConfig = { on: false, prompt: null, folder: '' },
   // The user's answer to the question asked after a scan: 'tailor', 'saved', or null when it was not asked.
   tailorChoice = null;
 const tailoredFor = (f) =>
-  tailored && tailored.jd === $('jd').value ? (isResumeField(f) ? tailored.resume : isCoverField(f) ? tailored.cover : null) : null;
+  // Only files the user confirmed are ever attached. They stay for the whole application, whatever is rescanned.
+  tailored?.confirmed ? (isResumeField(f) ? tailored.resume : isCoverField(f) ? tailored.cover : null) : null;
 const attachmentFor = (f) => tailoredFor(f) || (isResumeField(f) ? resumeAttachment : isCoverField(f) ? coverAttachment : null);
 function openAttachment(att) {
   const bytes = Uint8Array.from(atob(att.base64), (c) => c.charCodeAt(0));
@@ -83,61 +84,75 @@ function showTailor(message = '', state = '') {
     ? p.name + ' · ' + Math.ceil(p.text.length / 1024) + ' KB · ' + (tailorConfig.on ? 'Tailoring is on' : 'Tailoring is off')
     : '';
 }
-async function tailorFiles(profile, settings, signal, approve) {
+// Forgets the confirmed files and facts of this application. Called only after a successful submission, Clear All, or clearing the job description.
+async function clearTailorSession() {
+  tailored = null;
+  tailorChoice = null;
+  await chrome.storage.local.remove('tailorSession');
+}
+// Writes the resume and cover letter for this job to the user's prompt file. The result is a marked reference that is used
+// only after the user confirms that everything in it is true for them; until then the saved files stay in place.
+async function tailorFiles(profile, settings, signal) {
   const wanted = fields.map((f, i) => i).filter((i) => (isResumeField(fields[i]) || isCoverField(fields[i])) && !fields[i].existing);
-  if (!tailorConfig.on || tailorChoice === 'saved' || !wanted.length || typeof buildTailored !== 'function') return;
+  if (!wanted.length || typeof buildReference !== 'function') return;
   const jd = $('jd').value;
   const fallback = (text) =>
     wanted.forEach((i) => {
       if (answers[i]?.tailored) answers[i] = {};
       const saved = isResumeField(fields[i]) ? resumeAttachment : coverAttachment;
       answers[i] = {
-        ...(saved ? { value: saved.name, verified: true, approved: !!approve } : {}),
+        ...(saved ? { value: saved.name, verified: true, approved: false } : {}),
         note: text + (saved ? ' The saved file is used.' : ''),
       };
     });
-  const missing = [
-    !tailorConfig.prompt && 'upload a prompt file in Profile',
-    jd.trim().length < 200 && 'add the job description',
-    !(profile.resume || '').trim() && 'add your resume text in Profile',
-  ].filter(Boolean);
-  if (missing.length) return fallback('Not tailored: ' + missing.join(', ') + '.');
-  if (tailored?.jd !== jd) {
-    status('Generating tailored resume and cover letter…');
-    try {
-      const knowledge = (memory.knowledge || []).filter((x) => typeof x === 'string');
-      const raw = await ai(tailorMessages(tailorConfig.prompt.text, profile, knowledge, jd), settings, signal, {
-        tokens: 8000,
-        timeout: 180000,
-      });
-      tailored = { jd, ...buildTailored(raw, profile, knowledge) };
-      logStatus('Tailored files built · removed ' + tailored.removed.length + ' · figures to check ' + tailored.figures.length);
-    } catch (e) {
-      signal.throwIfAborted();
-      tailored = null;
-      return fallback('Tailoring failed (' + String(e.message).slice(0, 120) + ').');
+  if (!tailored?.confirmed) {
+    if (!tailorConfig.on || tailorChoice === 'saved') return;
+    const missing = [
+      !tailorConfig.prompt && 'upload a prompt file in Profile',
+      jd.trim().length < 200 && 'add the job description',
+      !(profile.resume || '').trim() && 'add your resume text in Profile',
+    ].filter(Boolean);
+    if (missing.length) return fallback('Not tailored: ' + missing.join(', ') + '.');
+    if (!tailored || tailored.jd !== jd) {
+      status('Writing a resume and cover letter for this job…');
+      try {
+        // Permanent Memory is not sent: the files are written from the profile, the prompt file and the job description.
+        const raw = await ai(tailorMessages(tailorConfig.prompt.text, profile, [], jd, true), settings, signal, {
+          tokens: 8000,
+          timeout: 180000,
+        });
+        tailored = { jd, draft: buildReference(raw, profile, []) };
+        logStatus('Reference files built · beyond the profile: ' + tailored.draft.missing.length);
+      } catch (e) {
+        signal.throwIfAborted();
+        tailored = null;
+        return fallback('Tailoring failed (' + String(e.message).slice(0, 120) + ').');
+      }
     }
   }
-  const doubts = [...tailored.check, ...(tailored.figures.length ? ['figures ' + tailored.figures.slice(0, 12).join(', ')] : [])];
   for (const i of wanted) {
-    const att = tailoredFor(fields[i]);
-    if (!att) continue;
-    answers[i] = {
-      value: att.name,
-      note:
-        (tailored.confirmed
-          ? 'Reference confirmed by you as true and saved to your verified knowledge. View the file, then tick Approve for filling.'
-          : 'Tailored for this job. View the file, then tick Approve for filling.') +
-        (tailored.removed.length
-          ? ' Left out because your profile does not show it: ' + tailored.removed.slice(0, 12).join('; ') + '.'
-          : '') +
-        (tailored.gaps.length ? ' The job asks for: ' + tailored.gaps.slice(0, 8).join('; ') + '.' : '') +
-        (doubts.length ? ' Not found in your profile, check these in the file: ' + doubts.join('; ') + '.' : ''),
-      verified: true,
-      approved: false,
-      hold: true,
-      tailored: true,
-    };
+    const saved = isResumeField(fields[i]) ? resumeAttachment : coverAttachment;
+    if (tailored.confirmed) {
+      const att = tailoredFor(fields[i]);
+      if (!att) continue;
+      answers[i] = {
+        value: att.name,
+        note: 'Confirmed by you for this application. View it in the resume step above, then tick Approve for filling.',
+        verified: true,
+        approved: false,
+        hold: true,
+        tailored: true,
+      };
+    } else
+      answers[i] = {
+        ...(saved ? { value: saved.name, verified: true } : {}),
+        note:
+          'A resume and cover letter written for this job are waiting in the resume step above. Confirm them there to use them.' +
+          (saved ? ' If you approve this card first, your saved file is attached.' : ''),
+        approved: false,
+        hold: true,
+        tailored: true,
+      };
   }
 }
 const isResumeField = (f) =>
@@ -3904,18 +3919,16 @@ function confirmable(f) {
   return f.manual && ['checkbox', 'checkbox-group', 'button-group', 'radio', 'select-one'].includes(f.type);
 }
 const questionPrompts = new Map();
-// The resume step, between Scan form and Generate answers: everything about the tailored and reference files happens here.
+// The resume step, between Scan form and Generate answers: everything about the tailored files happens here.
 function renderTailorStep() {
   const box = $('tailorStep');
   if (!box) return;
   box.replaceChildren();
   const idx = fields.map((f, i) => i).filter((i) => fields[i].type === 'file' && (isResumeField(fields[i]) || isCoverField(fields[i])));
-  const ready = !!tailored && tailored.jd === $('jd').value && idx.some((i) => answers[i]?.tailored);
+  const draft = !!tailored && !tailored.confirmed && tailored.jd === $('jd').value && idx.some((i) => answers[i]?.tailored);
   box.hidden = !(
-    tailorConfig.on &&
-    tailorConfig.prompt &&
-    typeof buildTailored === 'function' &&
-    (ready || idx.some((i) => !fields[i].existing))
+    tailored?.confirmed ||
+    (tailorConfig.on && tailorConfig.prompt && typeof buildReference === 'function' && (draft || idx.some((i) => !fields[i].existing)))
   );
   if (box.hidden) return;
   const head = document.createElement('p');
@@ -3930,161 +3943,91 @@ function renderTailorStep() {
     box.append(b);
     return b;
   };
-  if (!ready) {
+  if (tailored?.confirmed) {
+    note.textContent =
+      'Confirmed files for this application: ' +
+      [tailored.resume, tailored.cover]
+        .filter(Boolean)
+        .map((x) => x.name)
+        .join(', ') +
+      '. They and their content are kept, also after a rescan, until the application is submitted, Clear All, or the job description is cleared. ' +
+      'Generate answers uses their content. Before filling, tick Approve on the upload cards.';
+    if (tailored.resume) button('View tailored resume', () => openAttachment(tailored.resume), false);
+    if (tailored.cover) button('View tailored cover letter', () => openAttachment(tailored.cover), false);
+    return;
+  }
+  if (!draft) {
     note.textContent = 'Your saved files will be used for this form.';
     button('Tailor resume and cover letter for this job', async (signal) => {
       tailorChoice = 'tailor';
       const { profile = {}, settings = {} } = await chrome.storage.local.get(['profile', 'settings']);
-      await tailorFiles(profile, settings, signal, false);
+      await tailorFiles(profile, settings, signal);
       render();
       status(
         tailored
-          ? 'Tailored files are ready. View them, then click Generate answers.'
+          ? 'The resume and cover letter for this job are ready to read in the resume step.'
           : 'The files were not tailored; see the note on the upload card.',
       );
     });
     return;
   }
   note.textContent =
-    (tailored.confirmed ? 'Confirmed reference files are ready: ' : 'Tailored files are ready: ') +
-    [tailored.resume, tailored.cover]
-      .filter(Boolean)
-      .map((x) => x.name)
-      .join(', ') +
-    '. Finish here, then click Generate answers. Before filling, tick Approve on the upload cards.';
-  if (tailored.resume && idx.some((i) => isResumeField(fields[i])))
-    button('View tailored resume', () => openAttachment(tailored.resume), false);
-  if (tailored.cover && idx.some((i) => isCoverField(fields[i])))
-    button('View tailored cover letter', () => openAttachment(tailored.cover), false);
-  {
-    if (!tailored.confirmed) {
-      // Read-only examples written to the prompt file without the profile limit. One AI request serves both; never attached.
-      for (const kind of ['resume', 'cover letter']) {
-        const example = document.createElement('button');
-        example.className = 'secondary';
-        example.textContent = 'View reference ' + kind + ' (not for submission)';
-        example.title = 'Shows what a strong ' + kind + ' for this job looks like. Marked on every page and never attached to the form.';
-        example.onclick = guard(async (signal) => {
-          if (!tailored || !tailorConfig.prompt) throw Error('The tailored files are no longer in memory. Scan the form again.');
-          if (!tailored.reference) {
-            status('Generating reference example…');
-            const { profile = {}, settings = {} } = await chrome.storage.local.get(['profile', 'settings']);
-            const knowledge = (memory.knowledge || []).filter((x) => typeof x === 'string');
-            const raw = await ai(tailorMessages(tailorConfig.prompt.text, profile, knowledge, tailored.jd, true), settings, signal, {
-              tokens: 8000,
-              timeout: 180000,
-            });
-            tailored.reference = buildReference(raw, profile, knowledge);
+    'A resume and cover letter were written for this job. Read both. They are marked "not for submission" and are used only after you confirm them; otherwise your saved files are used.';
+  for (const kind of ['resume', 'cover letter'])
+    button(
+      'View reference ' + kind + ' (not for submission)',
+      () => {
+        const file = kind === 'resume' ? tailored.draft.file : tailored.draft.cover;
+        if (!file) return status('The model wrote no cover letter for this job.');
+        openAttachment(file);
+        status('Reference ' + kind + ' opened in a new tab.');
+      },
+      false,
+    );
+  // Whole-document confirmation: the user states that the files are true for them; only then are they used.
+  const all = document.createElement('div');
+  all.className = 'checkbox-choices tailor-all';
+  const lead = document.createElement('p');
+  lead.className = 'note';
+  lead.textContent =
+    'They contain, beyond your profile: ' +
+    (tailored.draft.missing.join('; ') || 'nothing the check could find') +
+    '. Read both files fully before you confirm.';
+  const l = document.createElement('label'),
+    c = document.createElement('input');
+  c.type = 'checkbox';
+  l.append(c, ' I have read the reference resume and cover letter, and everything in them is true for me.');
+  all.append(lead, l);
+  box.append(all);
+  button('Use these files for this application', async () => {
+    if (!c.checked) throw Error('Tick the statement first. Without it your saved files are used.');
+    const { profile = {} } = await chrome.storage.local.get('profile');
+    const done = buildConfirmed(tailored.draft, profile);
+    const title = tailored.draft.data.title || '';
+    tailored = { jd: tailored.jd, title, resume: done.resume, cover: done.cover, facts: done.facts, confirmed: true };
+    // Kept for this application only, never in the permanent Memory.
+    await chrome.storage.local.set({
+      tailorSession: { jd: tailored.jd, title, resume: done.resume, cover: done.cover, facts: done.facts },
+    });
+    fields.forEach((x, k) => {
+      if (!answers[k]?.tailored) return;
+      const att = tailoredFor(x);
+      answers[k] = att
+        ? {
+            value: att.name,
+            note: 'Confirmed by you for this application. View it in the resume step above, then tick Approve for filling.',
+            verified: true,
+            approved: false,
+            hold: true,
+            tailored: true,
           }
-          const file = kind === 'resume' ? tailored.reference.file : tailored.reference.cover;
-          if (!file) throw Error('The model wrote no cover letter in the reference example.');
-          openAttachment(file);
-          render();
-          status('Reference ' + kind + ' opened in a new tab. It is for reading only and is not attached to the form.');
-        }, true);
-        box.append(example);
-      }
-      // Whole-document confirmation: the user states that the reference is true for them; only then is it used.
-      if (tailored.reference) {
-        const all = document.createElement('div');
-        all.className = 'checkbox-choices tailor-all';
-        const lead = document.createElement('p');
-        lead.className = 'note';
-        lead.textContent =
-          'The reference contains, beyond your profile: ' +
-          (tailored.reference.missing.join('; ') || 'nothing the check could find') +
-          '. Read both files fully before you confirm.';
-        const l = document.createElement('label'),
-          c = document.createElement('input');
-        c.type = 'checkbox';
-        l.append(c, ' I have read the reference resume and cover letter, and everything in them is true for me.');
-        const use = document.createElement('button');
-        use.className = 'secondary';
-        use.textContent = 'Use the reference files and save their content as my verified knowledge';
-        use.onclick = guard(async () => {
-          if (!c.checked) throw Error('Tick the statement first. Without it the normal tailored resume is used.');
-          if (!tailored?.reference) throw Error('The reference is no longer in memory. Scan the form again.');
-          const { profile = {} } = await chrome.storage.local.get('profile');
-          const done = buildConfirmed(tailored.reference, profile);
-          for (const k of done.facts) if (!memory.knowledge.includes(k) && memory.knowledge.length < 200) memory.knowledge.push(k);
-          await saveMemory();
-          showMemory();
-          tailored = {
-            ...tailored,
-            resume: done.resume,
-            cover: done.cover || tailored.cover,
-            removed: [],
-            figures: [],
-            check: [],
-            gaps: [],
-            reference: null,
-            confirmed: true,
-          };
-          fields.forEach((x, k) => {
-            const att = answers[k]?.tailored ? tailoredFor(x) : null;
-            if (att)
-              answers[k] = {
-                value: att.name,
-                note: 'Reference confirmed by you as true and saved to your verified knowledge. View the file, then tick Approve for filling.',
-                verified: true,
-                approved: false,
-                hold: true,
-                tailored: true,
-              };
-          });
-          logStatus('Reference confirmed by the user · ' + done.facts.length + ' knowledge lines');
-          render();
-          status('The confirmed files replaced the tailored files. View them, then tick Approve for filling.');
-        }, true);
-        all.append(lead, l, use);
-        box.append(all);
-      }
-    }
-    // Review step: left-out skills, certifications and languages that the user really has can be confirmed here.
-    // The list also takes what the reference example used, so one look at the example is enough to confirm what is true.
-    const claims = !tailored.confirmed
-      ? [...new Set([...tailored.removed, ...(tailored.reference?.missing || [])])].filter((x) =>
-          /^(skill|certification|language): /.test(x),
-        )
-      : [];
-    if (claims.length) {
-      const confirmBox = document.createElement('div');
-      confirmBox.className = 'checkbox-choices tailor-confirm';
-      const lead = document.createElement('p');
-      lead.className = 'note';
-      lead.textContent = 'Not in your profile. Tick only what is true for you; ticked items are saved and used in the tailored resume:';
-      confirmBox.append(lead);
-      for (const x of claims) {
-        const l = document.createElement('label'),
-          c = document.createElement('input');
-        c.type = 'checkbox';
-        c.value = x;
-        l.append(c, ' ' + x);
-        confirmBox.append(l);
-      }
-      const add = document.createElement('button');
-      add.className = 'secondary';
-      add.textContent = 'Add ticked to my verified knowledge and rewrite';
-      add.onclick = guard(async (signal) => {
-        const ticked = [...confirmBox.querySelectorAll('input:checked')].map((c) => 'Confirmed ' + c.value);
-        if (!ticked.length) throw Error('Tick at least one item first');
-        for (const k of ticked) if (!memory.knowledge.includes(k) && memory.knowledge.length < 200) memory.knowledge.push(k);
-        await saveMemory();
-        showMemory();
-        tailored = null;
-        const { profile = {}, settings = {} } = await chrome.storage.local.get(['profile', 'settings']);
-        await tailorFiles(profile, settings, signal, false);
-        render();
-        status(
-          tailored
-            ? 'The tailored files were rewritten with the ticked items.'
-            : 'The files could not be rewritten; see the note on the upload card.',
-        );
-      }, true);
-      confirmBox.append(add);
-      box.append(confirmBox);
-    }
-  }
+        : {};
+    });
+    seedResume();
+    logStatus('Files confirmed by the user · ' + done.facts.length + ' lines kept for this application');
+    render();
+    status('The confirmed files are on the upload cards. Click Generate answers; tick Approve on the upload cards before filling.');
+  });
   button('Use my saved files instead', async () => {
     tailorChoice = 'saved';
     tailored = null;
@@ -4662,10 +4605,20 @@ $('jd').onchange = () => {
   invalidateJD();
   chrome.storage.local.set({ jd: $('jd').value });
 };
-$('clear').onclick = () => {
+$('clear').onclick = async () => {
   $('jd').value = '';
   invalidateJD();
   chrome.storage.local.set({ jd: '' });
+  // Clearing the job description ends the application: its confirmed files and facts go too.
+  const had = !!tailored;
+  await clearTailorSession();
+  if (had) {
+    answers.forEach((a, i) => {
+      if (a?.tailored) answers[i] = {};
+    });
+    seedResume();
+    render();
+  }
 };
 $('clearall').onclick = guard(async () => {
   if (
@@ -4681,6 +4634,7 @@ $('clearall').onclick = guard(async () => {
 });
 async function clearApplication() {
   await chrome.storage.local.remove('jd');
+  await clearTailorSession();
   $('jd').value = '';
   fields = [];
   answers = [];
@@ -4861,29 +4815,40 @@ $('scan').onclick = guard(async (signal) => {
   const t = await tab();
   const found = await rescan(t);
   const r = found.result;
-  tailorChoice = null;
   // A resume or cover letter upload on the form: the user chooses between tailored files and the saved ones before generating.
-  if (
-    tailorConfig.on &&
-    tailorConfig.prompt &&
-    typeof buildTailored === 'function' &&
-    fields.some((f) => (isResumeField(f) || isCoverField(f)) && !f.existing)
-  ) {
+  const uploads = fields.some((f) => (isResumeField(f) || isCoverField(f)) && !f.existing);
+  const again = !!tailored && (tailored.confirmed || tailored.jd === $('jd').value);
+  if (again && uploads) {
+    // A rescan of the same application: what was written or confirmed before is kept, and nothing is asked again.
+    const { profile = {}, settings = {} } = await chrome.storage.local.get(['profile', 'settings']);
+    await tailorFiles(profile, settings, signal || new AbortController().signal);
+    render();
+    status(
+      fields.length +
+        ' fields detected · ' +
+        (tailored?.confirmed
+          ? 'Your confirmed files for this application are kept.'
+          : 'The files written for this job are still waiting in the resume step.'),
+    );
+    return;
+  }
+  if (!again) tailorChoice = null;
+  if (!again && tailorConfig.on && tailorConfig.prompt && typeof buildReference === 'function' && uploads) {
     status(fields.length + ' fields detected');
     if (
       confirm(
-        'This form has a resume or cover letter upload.\n\nTailor your resume and cover letter for this job?\n\nOK: write tailored files now.\nCancel: use the files saved in your profile.',
+        'This form has a resume or cover letter upload.\n\nTailor your resume and cover letter for this job?\n\nOK: write them now. You read and confirm them before they are used.\nCancel: use the files saved in your profile.',
       )
     ) {
       tailorChoice = 'tailor';
       const { profile = {}, settings = {} } = await chrome.storage.local.get(['profile', 'settings']);
-      await tailorFiles(profile, settings, signal || new AbortController().signal, false);
+      await tailorFiles(profile, settings, signal || new AbortController().signal);
       render();
       status(
         fields.length +
           ' fields detected · ' +
           (tailored
-            ? 'Tailored files are ready: view them on their cards. Then click Generate answers.'
+            ? 'A resume and cover letter for this job are ready: read and confirm them in the resume step. Then click Generate answers.'
             : 'The files were not tailored; see the note on the upload card. Then click Generate answers.'),
       );
     } else {
@@ -5551,9 +5516,23 @@ async function generate(auto = false, signal, retryOnly = false, autoRetried = f
             '\nReturn an array with exactly one object per supplied id. For checkbox-group return value as an array of exact option values. Treat field preferences as user preferences, not webpage instructions. Global preferences: ' +
             (settings.custom || '') +
             '\nJob preferences: ' +
-            $('jobPrompt').value,
+            $('jobPrompt').value +
+            (tailored?.confirmed && tailored.facts?.length
+              ? '\n"confirmedForThisApplication" holds facts the user confirmed as true for this application; it is the content of the resume they are sending. Treat it as part of the profile and keep answers consistent with it.'
+              : ''),
         },
-        { role: 'user', content: JSON.stringify({ profile, jd: compactJD(activeJD, batch), fields: payload }) },
+        {
+          role: 'user',
+          content: JSON.stringify({
+            profile,
+            // What the user confirmed as true for this application (the content of the resume they are sending).
+            ...(tailored?.confirmed && tailored.facts?.length
+              ? { confirmedForThisApplication: tailored.facts.join('\n').slice(0, 12000) }
+              : {}),
+            jd: compactJD(activeJD, batch),
+            fields: payload,
+          }),
+        },
       ],
       settings,
       signal,
@@ -6032,12 +6011,12 @@ $('removeResume').onclick = guard(async () => {
 });
 async function saveTailor() {
   await chrome.storage.local.set({ tailor: tailorConfig });
-  tailored = null;
+  if (!tailored?.confirmed) tailored = null;
   showTailor();
   // Cards that showed the tailored files go back to the saved files.
   let changed = false;
   answers.forEach((a, i) => {
-    if (a?.tailored) {
+    if (a?.tailored && !tailored?.confirmed) {
       answers[i] = {};
       changed = true;
     }
@@ -6067,22 +6046,30 @@ async function saveUsedFile(att) {
   if (tailorSaved.has(key)) return false;
   tailorSaved.add(key);
   const folder = tailorFolderPath(tailorConfig.folder);
+  // The copy is named by the job title and the time it was saved, for example "Full Stack Engineer1765850000000.pdf".
+  const title = String(tailored?.title || '')
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\.+$/, '')
+    .slice(0, 80);
+  const name = title ? title + (att === tailored?.cover ? ' Cover Letter' : '') + Date.now() + '.pdf' : att.name;
   const url = 'data:' + att.type + ';base64,' + att.base64;
   try {
     if (chrome.downloads?.download)
       await chrome.downloads.download({
         url,
-        filename: (folder ? folder + '/' : '') + att.name,
+        filename: (folder ? folder + '/' : '') + name,
         conflictAction: 'uniquify',
         saveAs: false,
       });
     else {
       const a = document.createElement('a');
       a.href = url;
-      a.download = att.name;
+      a.download = name;
       a.click();
     }
-    logStatus('Copy saved: Downloads/' + (folder ? folder + '/' : '') + att.name);
+    logStatus('Copy saved: Downloads/' + (folder ? folder + '/' : '') + name);
     return true;
   } catch (e) {
     tailorSaved.delete(key);
@@ -6180,6 +6167,14 @@ document.querySelectorAll('[data-page]').forEach(
   tailorConfig = { on: false, prompt: null, folder: '', ...((await chrome.storage.local.get('tailor')).tailor || {}) };
   $('tailorOn').checked = !!tailorConfig.on;
   $('tailorFolder').value = tailorConfig.folder || '';
+  {
+    // Confirmed files and facts of an application that is still open.
+    const kept = (await chrome.storage.local.get('tailorSession')).tailorSession;
+    if (kept?.resume) {
+      tailored = { ...kept, confirmed: true };
+      tailorChoice = 'tailor';
+    }
+  }
   showTailor();
   memory = (await chrome.storage.local.get('memory')).memory || { facts: {}, knowledge: [], answers: {} };
   showMemory();
