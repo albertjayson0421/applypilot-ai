@@ -129,7 +129,7 @@ button.bulk-approval[aria-pressed="true"]::before{content:"✓ ";font-weight:700
 .memory-empty{color:var(--muted);font-size:12px}
 .resume-status-card{border:1px solid var(--line);border-radius:10px;padding:10px;margin:8px 0;background:var(--input);overflow-wrap:anywhere}
 .resume-status-card p{margin:0;font-weight:650}.tailor-step{display:flex;flex-direction:column;gap:8px}.tailor-step[hidden]{display:none}
-.submitted-item{border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:8px 0;background:var(--input);overflow-wrap:anywhere;font-size:12px}.submitted-item strong{display:block;font-size:13px}.submitted-item span{display:block;color:var(--muted)}
+.submitted-item{border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:8px 0;background:var(--input);overflow-wrap:anywhere;font-size:12px}.submitted-item strong{display:block;font-size:13px}.submitted-item span{display:block;color:var(--muted)}.submitted-item button{margin-top:6px}
 .resume-status-card:has([data-state=saved]){border-color:var(--accent)}
 #resumeFileStatus[data-state=saved]{color:var(--accent)}
 #resumeFileStatus[data-state=error]{color:#f87171}

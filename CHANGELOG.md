@@ -429,3 +429,7 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - An upload with no label is named by the first line of its own drop zone when that text says what the file is. On a Zoho Recruit form the "Upload your resume or drag and drop it here" box was named "rec-easyresume_file", so the resume was not attached there.
 - When a page has two resume uploads (an autofill box and the form's own Resume field), both are filled in the same run; a second fill does not attach again.
 - Tests: `submitted.test.js`, `upload-zone-name.test.js`. Live check on the Zoho Recruit form in headless Chrome with a dummy PDF (nothing submitted).
+
+### v0.4.111
+- Submitted applications: a Copy button on each entry and "Copy all rows" put the job title, job description URL and resume name on the clipboard, separated by tabs (three cells of one row when pasted into a spreadsheet).
+- Tests: `submitted.test.js` extended.
