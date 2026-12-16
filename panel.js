@@ -4671,7 +4671,6 @@ async function clearApplication() {
   questionPrompts.clear();
   $('jobPrompt').value = '';
   $('submitanyway').hidden = true;
-  appliedResume = '';
   render();
 }
 async function submitApplication(force) {
@@ -4769,25 +4768,11 @@ async function submitApplication(force) {
       }
     }
   if (done) {
-    // The row for the Google Sheet log is read before the application data is cleared.
-    let logged = '';
-    if (typeof logApplication === 'function') {
-      const i = fields.findIndex((f) => f.type === 'file' && !isCoverField(f) && !f.question.startsWith('Resume import — '));
-      const row = sheetRow({
-        jd: $('jd').value,
-        formUrl: target?.url || t.url,
-        resume: appliedResume || (i >= 0 ? attachmentFor(fields[i])?.name : '') || '',
-        title: tailored?.title,
-        pageTitle: t.title,
-      });
-      await clearApplication();
-      logged = await logApplication(row);
-    } else await clearApplication();
+    await clearApplication();
     status(
       'Submitted successfully: the website shows "' +
         done.confirmation +
-        '". Job description, answers and approvals were cleared automatically. Ready for a new job.' +
-        (logged ? '\n' + logged : ''),
+        '". Job description, answers and approvals were cleared automatically. Ready for a new job.',
     );
     return;
   }
@@ -5815,9 +5800,6 @@ async function fill(verifiedOnly = false, signal) {
   }
   items.forEach((a, j) => {
     if (results[j] === 'Filled') {
-      if (a.attachment && !a.cover)
-        appliedResume =
-          tailorSavedNames.get(a.attachment.name + '|' + a.attachment.size + '|' + a.attachment.lastModified) || a.attachment.name;
       if (a.attachment && answers[a.i]?.tailored && a.attachment === tailoredFor(fields[a.i])) saveUsedFile(a.attachment);
       fields[a.i].existing = true;
       fields[a.i].existingValue = a.value;
@@ -6101,10 +6083,7 @@ const tailorFolderPath = (v) =>
     )
     .filter(Boolean)
     .join('/');
-const tailorSaved = new Set(),
-  tailorSavedNames = new Map();
-// Name of the resume file attached for the current application (the saved copy's name when a copy was saved).
-let appliedResume = '';
+const tailorSaved = new Set();
 // Keeps a copy of a tailored file that was attached to a form. One copy per file.
 async function saveUsedFile(att) {
   const key = att.name + '|' + att.size + '|' + att.lastModified;
@@ -6145,8 +6124,6 @@ async function saveUsedFile(att) {
       a.click();
     }
     logStatus('Copy saved: Downloads/' + (folder ? folder + '/' : '') + name);
-    tailorSavedNames.set(key, name);
-    if (att !== tailored?.cover) appliedResume = name;
     return true;
   } catch (e) {
     tailorSaved.delete(key);
