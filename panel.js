@@ -1108,7 +1108,9 @@ async function pageAgent(mode, ...agentArgs) {
         const heads = [...a.querySelectorAll('legend,[role=heading],label,[class*=label],[class*=Label],h1,h2,h3,h4')].filter(
           (h) =>
             !members.some((x) => h.contains(x) || x.contains(h) || Array.from(x.labels || []).includes(h)) &&
-            !h.querySelector('input,select,textarea'),
+            !h.querySelector('input,select,textarea') &&
+            // An option the site keeps hidden is not the heading.
+            h.getClientRects().length,
         );
         const q = heads.map((h) => clean(h.innerText || h.textContent)).find((t) => t && t.length < 500);
         if (q) return q;
@@ -1161,13 +1163,14 @@ async function pageAgent(mode, ...agentArgs) {
       for (let a = e.parentElement, d = 0; a && d < 7 && a !== document.body && a.tagName !== 'FORM'; a = a.parentElement, d++) {
         const members = cb.filter((x) => a.contains(x));
         if (members.length < 2) continue;
-        if (
-          members.some((x) => {
+        // Several groups inside this container: stop. One group that holds every member is the same list seen from further up.
+        const inner = new Set(
+          members.map((x) => {
             const g = x.closest('[role=group],fieldset');
-            return g && g !== a && a.contains(g);
-          })
-        )
-          break;
+            return g && g !== a && a.contains(g) ? g : null;
+          }),
+        );
+        if (inner.size > 1) break;
         if (
           members.some((x) => grouped.has(x)) ||
           members.some((x) => seen.has(x)) ||
@@ -1193,14 +1196,28 @@ async function pageAgent(mode, ...agentArgs) {
         );
         const heads = [
           ...a.querySelectorAll('legend,[role=heading],label,[class*=question],[class*=Question],[class*=label],[class*=Label]'),
-        ].filter((h) => !members.some((x) => h.contains(x) || x.contains(h) || Array.from(x.labels || []).includes(h)));
+        ].filter(
+          (h) =>
+            !members.some((x) => h.contains(x) || x.contains(h) || Array.from(x.labels || []).includes(h)) &&
+            // The label of an option the site keeps hidden is not the heading.
+            h.getClientRects().length &&
+            !h.querySelector('input[type=checkbox],input[type=radio]'),
+        );
+        // The question may sit in the block just before the list, with no heading element of its own.
+        const before = (() => {
+          const p = a.previousElementSibling;
+          if (!p || !p.getClientRects().length || p.querySelector('input:not([type=hidden]),select,textarea,button')) return '';
+          const t = cleanCB(p.innerText || p.textContent);
+          return t.length > 5 && t.length < 500 ? t : '';
+        })();
         const q =
           aria ||
           choiceHeading(members) ||
           heads
             .map((h) => cleanCB(h.innerText || h.textContent))
             .find((t) => t && t.length < 500 && !labels.includes(t) && !labels.every((l) => t.includes(l))) ||
-          cleanCB(a.previousElementSibling?.matches('label,legend,[role=heading]') ? a.previousElementSibling.textContent : '');
+          cleanCB(a.previousElementSibling?.matches('label,legend,[role=heading]') ? a.previousElementSibling.textContent : '') ||
+          before;
         if (!q) continue;
         const id = token + '-' + out.length;
         members.forEach((x, i) => {
