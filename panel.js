@@ -131,17 +131,30 @@ async function tailorFiles(profile, settings, signal, approve = false) {
         // Permanent Memory is not sent: the files are written from the profile, the prompt file and the job description.
         const ask = (tokens, timeout) =>
           ai(tailorMessages(tailorConfig.prompt.text, profile, [], jd, true), settings, signal, { tokens, timeout });
-        let raw;
+        const write = async () => {
+          let raw;
+          try {
+            raw = await ask(8000, 180000);
+          } catch (e) {
+            // The model stopped at the length limit (some models write longer, or count their own reasoning): one more try with twice the room.
+            if (!/finish reason: length/.test(e.message)) throw e;
+            signal.throwIfAborted();
+            status('The model stopped before the files were finished; asking once more with a higher length limit…');
+            raw = await ask(16000, 300000);
+          }
+          return buildReference(raw, profile, []);
+        };
+        let draft;
         try {
-          raw = await ask(8000, 180000);
+          draft = await write();
         } catch (e) {
-          // The model stopped at the length limit (some models write longer, or count their own reasoning): one more try with twice the room.
-          if (!/finish reason: length/.test(e.message)) throw e;
+          // The model answered with plain text or broken JSON (free models do this now and then): one more try.
+          if (!/did not return JSON|broken JSON/.test(e.message)) throw e;
           signal.throwIfAborted();
-          status('The model stopped before the files were finished; asking once more with a higher length limit…');
-          raw = await ask(16000, 300000);
+          status('The model did not answer in the expected format; asking once more…');
+          draft = await write();
         }
-        tailored = { jd, draft: buildReference(raw, profile, []) };
+        tailored = { jd, draft };
         logStatus('Reference files built · beyond the profile: ' + tailored.draft.missing.length);
       } catch (e) {
         signal.throwIfAborted();
@@ -152,7 +165,9 @@ async function tailorFiles(profile, settings, signal, approve = false) {
             ').' +
             (/finish reason: length/.test(e.message)
               ? ' The model stopped before finishing, twice; choose another model in Settings.'
-              : ''),
+              : /did not return JSON|broken JSON/.test(e.message)
+                ? ' The model answered in the wrong format, twice; try again later or choose another model in Settings.'
+                : ''),
         );
       }
     }
