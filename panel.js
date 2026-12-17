@@ -3015,9 +3015,11 @@ async function pageAgent(mode, ...agentArgs) {
       });
       observer.observe(document.body, { subtree: true, childList: true });
       try {
-        while (Date.now() - start < (upload ? 20000 : 2500)) {
+        // A site that is still working on an upload (a resume import popup with a progress bar) gets up to a minute.
+        let busy = (settle.busy = false);
+        while (Date.now() - start < (upload ? (busy ? 60000 : 20000) : 2500)) {
           await wait(200);
-          const busy = [...document.querySelectorAll('[aria-busy=true],[role=progressbar],[aria-live] [data-content]')].some(
+          busy = [...document.querySelectorAll('[aria-busy=true],[role=progressbar],[aria-live] [data-content]')].some(
             (e) =>
               e.getClientRects().length &&
               /resume|résumé|curriculum vitae|autofill|import|upload|parsing/i.test(
@@ -3025,13 +3027,16 @@ async function pageAgent(mode, ...agentArgs) {
                   e.getAttribute('aria-label'),
                   e.getAttribute('aria-valuetext'),
                   e.getAttribute('data-content'),
-                  /* A bar with its own name (e.g. "Scroll progress") is judged by that name, not by the text around it. */
-                  e.getAttribute('aria-label') ? '' : e.parentElement?.innerText?.slice(0, 300),
+                  /* A bar with its own name (e.g. "Scroll progress") is judged by that name, not by the text around it: its popup's text, or else its parent's. */
+                  e.getAttribute('aria-label')
+                    ? ''
+                    : (e.closest('dialog,[role=dialog],[aria-modal=true]') || e.parentElement)?.innerText?.slice(0, 300),
                 ].join(' '),
               ),
           );
           if (!busy && Date.now() - last >= (upload ? 1200 : 350) && Date.now() - start >= (upload ? 2500 : 350)) return true;
         }
+        settle.busy = busy;
         return false;
       } finally {
         observer.disconnect();
@@ -3263,6 +3268,9 @@ async function pageAgent(mode, ...agentArgs) {
       const attached = await waitForAttachment(r);
       await settle(true);
       await refresh();
+      // The site's own import is still running: filling under it would be overwritten, or would upload the file a second time.
+      if (settle.busy && a.question.startsWith('Resume import — '))
+        return 'The site is still processing the resume import. Wait until its popup closes (or close it), then click Fill approved answers again.';
       return attachmentEvidence(r)
         ? 'Filled'
         : (a.cover ? 'Cover letter' : 'Resume') +
@@ -3742,7 +3750,8 @@ async function pageAgent(mode, ...agentArgs) {
         : 'Check validation';
     }
     for (const a of items) {
-      if (globalThis.__applypilotStop) {
+      // Nothing more is filled while the site's own resume import is still running.
+      if (globalThis.__applypilotStop || results.some((x) => /^The site is still processing/.test(x))) {
         results.push('Stopped before this field');
         continue;
       }
@@ -5995,7 +6004,7 @@ async function fill(verifiedOnly = false, signal) {
       if (Array.isArray(again)) results[x.j] = again[k];
     });
   }
-  if (later.length && !signal?.aborted) {
+  if (later.length && !signal?.aborted && !/^The site is still processing/.test(results[items.indexOf(importing)])) {
     filling = { t, frameId: target.frameId };
     let more;
     try {
