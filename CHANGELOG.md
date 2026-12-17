@@ -451,3 +451,9 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 ### v0.4.115
 - Settings test and every AI request: the reason a provider gives for refusing a request is shown when the provider wraps its error in a list (Google Gemini). Before, the message was empty ("HTTP 400: "). When a provider gives no reason at all, the message says so.
 - Tests: `provider-error.test.js`.
+
+### v0.4.116
+
+- Resume import (the site's own "Import resume" tool): ApplyPilot now waits while the site shows a popup with a progress bar ("Processing your resume" on Workable), up to one minute. Before, a popup that stood still (for example at 95%) was not recognised, so ApplyPilot filled the form under it and uploaded the resume a second time.
+- If the site has not finished after a minute, the fill stops. The import card says the site is still processing, and the other answers stay approved for the next fill.
+- Tests: `import-busy.test.js`. Checked live on a Workable form with a dummy resume and the site's answers slowed down; nothing was submitted.
