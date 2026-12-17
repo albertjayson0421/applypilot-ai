@@ -457,3 +457,8 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - Resume import (the site's own "Import resume" tool): ApplyPilot now waits while the site shows a popup with a progress bar ("Processing your resume" on Workable), up to one minute. Before, a popup that stood still (for example at 95%) was not recognised, so ApplyPilot filled the form under it and uploaded the resume a second time.
 - If the site has not finished after a minute, the fill stops. The import card says the site is still processing, and the other answers stay approved for the next fill.
 - Tests: `import-busy.test.js`. Checked live on a Workable form with a dummy resume and the site's answers slowed down; nothing was submitted.
+
+### v0.4.117
+
+- Tailoring: when the model answers with plain text or broken JSON instead of the resume data, ApplyPilot asks once more before falling back to the saved file. Before, one such answer ended tailoring ("the model did not return JSON"). If it happens twice, the Resume card says so.
+- Tests: `tailor.test.js`.
