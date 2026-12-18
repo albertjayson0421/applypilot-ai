@@ -194,13 +194,15 @@ async function tailorFiles(profile, settings, signal, approve = false) {
         tailored = null;
         return fallback(
           'Tailoring failed (' +
-            String(e.message).slice(0, 120) +
+            String(e.message).slice(0, 200) +
             ').' +
             (/finish reason: length/.test(e.message)
               ? ' The model stopped before finishing, also with the higher length limit; choose another model in Settings.'
-              : /did not return JSON|broken JSON/.test(e.message)
-                ? ' The model answered in the wrong format, twice; try again later or choose another model in Settings.'
-                : ''),
+              : /finish reason: (unknown|error)/.test(e.message)
+                ? ' The provider sent no text back; try again later or choose another model in Settings.'
+                : /did not return JSON|broken JSON/.test(e.message)
+                  ? ' The model answered in the wrong format, twice; try again later or choose another model in Settings.'
+                  : ''),
         );
       }
     }
@@ -4620,9 +4622,18 @@ async function modelRequest(messages, config, model, signal, { timeout = 30000, 
     const value = j.choices?.[0]?.message?.content;
     const reason = j.choices?.[0]?.finish_reason || 'unknown';
     if (typeof value !== 'string' || !value.trim() || reason === 'length') {
-      const e = Error('Provider returned incomplete answer (finish reason: ' + reason + ')');
-      e.retryable = reason === 'length';
+      // A provider can answer "200 OK" and still carry a failure of its own (a host that timed out or is overloaded): its reason
+      // is shown, and such an answer without a finish reason is a provider failure, so the fallback model is tried.
+      const fault = [j.error, j.choices?.[0]?.error].find((x) => x && typeof x === 'object') || {};
+      const why = String(fault.message || (typeof j.error === 'string' ? j.error : '') || '')
+        .replaceAll(key, '[redacted]')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 200);
+      const e = Error('Provider returned incomplete answer (finish reason: ' + reason + ')' + (why ? ': ' + why : ''));
       e.incompatible = reason === 'tool_calls' || reason === 'function_call' || !!j.choices?.[0]?.message?.tool_calls?.length;
+      e.retryable = reason === 'length' || (!e.incompatible && (reason === 'unknown' || reason === 'error'));
+      if (Number.isInteger(fault.code) && fault.code >= 400 && fault.code < 600) e.httpStatus = fault.code;
       throw e;
     }
     return value;

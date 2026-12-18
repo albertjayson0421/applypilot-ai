@@ -491,3 +491,8 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - Submit check: in a question with several tick boxes, the boxes you did not tick were counted as "fields on the website empty or invalid" and blocked Submit (Greenhouse: "Desktop; Enterprise; Embedded; …"). When at least one box of the group is ticked, the question is answered and nothing is reported. A group with no box ticked, and a single unticked box of its own, are still reported.
 - After "Submit anyway": fields that were already counted before the click no longer cut the wait for the site's answer short. Before, ApplyPilot gave up after a few seconds and said "Submission not confirmed" while the site was still sending the form, so a "Thank you for applying" page that came later was missed and the application was not recorded. Only a new error message or newly marked fields shorten the wait now, and the form is looked at once more before anything is reported.
 - Tests: `submit-group.test.js`.
+
+### v0.4.123
+- AI requests: a provider can answer "200 OK" and still carry a failure of its own (a host that timed out or is overloaded). Before, its reason was thrown away ("finish reason: unknown") and the fallback model was not tried, so tailoring waited three minutes and ended with nothing. Now the provider's reason is shown, and the fallback model is tried.
+- Tailoring note for this case: "The provider sent no text back; try again later or choose another model in Settings."
+- Tests: `provider-error.test.js` (8 new).
