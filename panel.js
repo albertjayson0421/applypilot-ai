@@ -125,9 +125,39 @@ async function clearTailorSession() {
   tailored = null;
   tailorChoice = null;
   await chrome.storage.local.remove('tailorSession');
+  await clearTokens();
 }
 // Writes the resume and cover letter for this job to the user's prompt file. The result is a marked reference that is used
 // only after the user confirms that everything in it is true for them; until then the saved files stay in place.
+// Which part of the files the model is writing now, read from the unfinished answer.
+function tailorProgress(text) {
+  let part = '',
+    at = -1;
+  for (const [k, label] of [
+    ['summary', 'summary'],
+    ['skills', 'skills'],
+    ['experience', 'experience'],
+    ['education', 'education'],
+    ['certifications', 'certifications'],
+    ['languages', 'languages'],
+    ['coverLetter', 'cover letter'],
+    ['gaps', 'last notes'],
+  ]) {
+    const i = text.lastIndexOf('"' + k + '"');
+    if (i > at) {
+      at = i;
+      part = label;
+    }
+  }
+  const jobs = part === 'experience' ? (text.slice(at).match(/"company"\s*:/g) || []).length : 0;
+  const words = (text.match(/[\p{L}\p{N}]+/gu) || []).length;
+  return (
+    'Writing a resume and cover letter for this job… ' +
+    (part ? part + (jobs ? ', job ' + jobs : '') + ' · ' : '') +
+    words.toLocaleString('en-US') +
+    ' words so far'
+  );
+}
 async function tailorFiles(profile, settings, signal, approve = false) {
   const wanted = fields.map((f, i) => i).filter((i) => tailorTarget(fields[i]));
   // The saved profile file never replaces a file that is already on the site.
@@ -155,8 +185,15 @@ async function tailorFiles(profile, settings, signal, approve = false) {
       status('Writing a resume and cover letter for this job…');
       try {
         // Permanent Memory is not sent: the files are written from the profile, the prompt file and the job description.
+        // The files are written as a stream: the status shows how far the model is, and a model that never starts is given up after a minute.
+        let shown = 0;
+        const onText = (text) => {
+          if (Date.now() - shown < 600) return;
+          shown = Date.now();
+          $('status').textContent = tailorProgress(text);
+        };
         const ask = (tokens, timeout) =>
-          ai(tailorMessages(tailorConfig.prompt.text, profile, [], jd, true), settings, signal, { tokens, timeout });
+          ai(tailorMessages(tailorConfig.prompt.text, profile, [], jd, true), settings, signal, { tokens, timeout, stream: true, onText });
         // With these models the normal length limit was not enough last time: start with the higher one, so no request is wasted.
         const models = [settings.endpoint, settings.model, settings.fallbackModel].map((x) => String(x || '').trim()).join('|');
         let long = (await chrome.storage.local.get('tailorLong')).tailorLong === models;
@@ -4586,14 +4623,32 @@ async function apiConfig(settings) {
   if (!(await chrome.permissions.contains({ origins: [url.origin + '/*'] }))) throw Error('Save settings to grant API access');
   return { key, url };
 }
-async function modelRequest(messages, config, model, signal, { timeout = 30000, tokens = 4096 } = {}) {
+async function modelRequest(
+  messages,
+  config,
+  model,
+  signal,
+  { timeout = 30000, tokens = 4096, stream = false, onText = null, onUsage = null, startTimeout = 60000, idleTimeout = 60000 } = {},
+) {
   const { key, url } = config;
   signal.throwIfAborted();
   const controller = new AbortController();
   const cancel = () => controller.abort();
   signal.addEventListener('abort', cancel, { once: true });
   const timer = setTimeout(cancel, timeout);
-  let phase = 'connection';
+  let phase = 'connection',
+    quiet = null,
+    stalled = '',
+    answered = false,
+    counted = false;
+  // Every request the provider answered is counted once, with the token numbers it reported (none: counted as unknown).
+  const count = (u) => {
+    if (counted) return;
+    counted = true;
+    try {
+      onUsage?.(u && typeof u === 'object' ? u : null);
+    } catch {}
+  };
   try {
     const r = await fetch(url, {
       method: 'POST',
@@ -4604,6 +4659,7 @@ async function modelRequest(messages, config, model, signal, { timeout = 30000, 
         temperature: 0.2,
         max_tokens: tokens,
         ...(url.hostname === 'openrouter.ai' ? { reasoning: { effort: 'low', exclude: true } } : {}),
+        ...(stream ? { stream: true, stream_options: { include_usage: true } } : {}),
       }),
       signal: controller.signal,
     });
@@ -4621,12 +4677,84 @@ async function modelRequest(messages, config, model, signal, { timeout = 30000, 
       );
       e.httpStatus = r.status;
       e.retryable = [408, 429, 500, 502, 503, 504].includes(r.status);
+      // An endpoint that does not know streaming: the same request the plain way.
+      if (stream && [400, 422].includes(r.status) && /stream/i.test(e.message))
+        return await modelRequest(messages, config, model, signal, { timeout, tokens, onUsage });
       throw e;
     }
-    const j = await r.json();
+    answered = true;
+    let j;
+    if (stream && r.body?.getReader && /event-stream/i.test(r.headers?.get?.('content-type') || '')) {
+      // The answer arrives piece by piece. A model that never starts, or stops half-way, is given up early so the fallback model gets its turn.
+      phase = 'answer';
+      const arm = (ms, what) => {
+        clearTimeout(quiet);
+        quiet = setTimeout(() => {
+          stalled = what;
+          cancel();
+        }, ms);
+      };
+      arm(startTimeout, 'no answer started within ' + startTimeout / 1000 + 's');
+      const reader = r.body.getReader(),
+        dec = new TextDecoder();
+      let buf = '',
+        text = '',
+        reason = '',
+        ended = false,
+        tool = false,
+        fault = null,
+        used = null;
+      const line = (raw) => {
+        if (!raw.startsWith('data:')) return;
+        const data = raw.slice(5).trim();
+        if (data === '[DONE]') return void (ended = true);
+        let x;
+        try {
+          x = JSON.parse(data);
+        } catch {
+          return;
+        }
+        if (x.usage && typeof x.usage === 'object') used = x.usage;
+        if (x.error) fault = x.error;
+        const c = x.choices?.[0];
+        if (!c) return;
+        if (c.error) fault = c.error;
+        if (c.finish_reason) reason = c.finish_reason;
+        const d = c.delta || {};
+        if (d.tool_calls?.length) tool = true;
+        const piece = typeof d.content === 'string' ? d.content : '';
+        if (piece || d.reasoning || d.reasoning_content) arm(idleTimeout, 'the answer stopped arriving for ' + idleTimeout / 1000 + 's');
+        if (piece) {
+          text += piece;
+          try {
+            onText?.(text);
+          } catch {}
+        }
+      };
+      for (;;) {
+        const { done, value: chunk } = await reader.read();
+        if (done) break;
+        buf += dec.decode(chunk, { stream: true });
+        for (let i; (i = buf.indexOf('\n')) >= 0; buf = buf.slice(i + 1)) line(buf.slice(0, i).trim());
+      }
+      line(buf.trim());
+      clearTimeout(quiet);
+      // A stream that ends without its end mark was cut off: what arrived is not a whole answer.
+      j = {
+        choices: [
+          {
+            finish_reason: reason || (ended && text ? 'stop' : ''),
+            message: { content: reason || ended ? text : '', ...(tool ? { tool_calls: [{}] } : {}) },
+          },
+        ],
+        error: fault,
+        usage: used,
+      };
+    } else j = await r.json();
+    count(j.usage);
     const value = j.choices?.[0]?.message?.content;
     const reason = j.choices?.[0]?.finish_reason || 'unknown';
-    if (typeof value !== 'string' || !value.trim() || reason === 'length') {
+    if (typeof value !== 'string' || !value.trim() || reason === 'length' || reason === 'error') {
       // A provider can answer "200 OK" and still carry a failure of its own (a host that timed out or is overloaded): its reason
       // is shown, and such an answer without a finish reason is a provider failure, so the fallback model is tried.
       const fault = [j.error, j.choices?.[0]?.error].find((x) => x && typeof x === 'object') || {};
@@ -4645,7 +4773,7 @@ async function modelRequest(messages, config, model, signal, { timeout = 30000, 
   } catch (e) {
     signal.throwIfAborted();
     if (controller.signal.aborted) {
-      const x = Error('Timed out after ' + timeout / 1000 + 's (' + phase + ')');
+      const x = Error(stalled ? 'Timed out: ' + stalled : 'Timed out after ' + timeout / 1000 + 's (' + phase + ')');
       x.retryable = true;
       throw x;
     }
@@ -4658,9 +4786,55 @@ async function modelRequest(messages, config, model, signal, { timeout = 30000, 
     throw e;
   } finally {
     clearTimeout(timer);
+    clearTimeout(quiet);
     signal.removeEventListener('abort', cancel);
+    if (answered) count(null);
   }
 }
+// AI use of the current application: requests the provider answered and the tokens it reported for them.
+let appTokens = { requests: 0, in: 0, out: 0, unknown: 0 };
+const tokenText = (t) =>
+  t?.requests
+    ? t.requests +
+      ' request' +
+      (t.requests === 1 ? '' : 's') +
+      ' · ' +
+      t.in.toLocaleString('en-US') +
+      ' tokens in · ' +
+      t.out.toLocaleString('en-US') +
+      ' tokens out' +
+      (t.unknown ? ' · ' + t.unknown + ' without a token count from the provider' : '')
+    : '';
+function showTokens() {
+  const el = $('tokenUse');
+  if (!el) return;
+  el.hidden = !appTokens.requests;
+  el.textContent = appTokens.requests ? 'AI use for this application: ' + tokenText(appTokens) : '';
+}
+function noteUsage(u) {
+  const a = Number(u?.prompt_tokens ?? u?.input_tokens),
+    b = Number(u?.completion_tokens ?? u?.output_tokens);
+  appTokens.requests++;
+  if (u && Number.isFinite(a) && Number.isFinite(b)) {
+    appTokens.in += a;
+    appTokens.out += b;
+  } else appTokens.unknown++;
+  Promise.resolve(chrome.storage.local.set({ appTokens })).catch(() => {});
+  showTokens();
+}
+async function clearTokens() {
+  appTokens = { requests: 0, in: 0, out: 0, unknown: 0 };
+  await chrome.storage.local.remove('appTokens');
+  showTokens();
+}
+Promise.resolve()
+  .then(() => chrome.storage.local.get('appTokens'))
+  .then((r) => {
+    const t = r?.appTokens;
+    if (t && [t.requests, t.in, t.out, t.unknown].every(Number.isFinite) && !appTokens.requests) appTokens = t;
+    showTokens();
+  })
+  .catch(() => {});
 const incompatibleModels = new Set();
 function incompatibleError(e) {
   return (
@@ -4762,6 +4936,8 @@ async function ai(messages, settings, signal, options = {}) {
       const result = await modelRequest(messages, config, model, signal, {
         tokens: options.tokens || 4096,
         ...(options.timeout ? { timeout: options.timeout } : {}),
+        ...(options.stream ? { stream: true, onText: options.onText } : {}),
+        onUsage: noteUsage,
       });
       preferredModels.set(scope, model);
       return result;
@@ -4918,6 +5094,7 @@ function submittedItem({ jd, formUrl, resume, title, pageTitle }) {
     resume: clean(resume),
     title: clean(title || (jdUrl ? lines[0] : '') || pageTitle),
     at: Date.now(),
+    ...(tokenText(appTokens) ? { tokens: tokenText(appTokens) } : {}),
   };
 }
 function showSubmitted() {
@@ -4946,7 +5123,9 @@ function showSubmitted() {
       c.textContent = 'Copy';
       c.title = 'Copy job URL, resume name and job title';
       c.onclick = () => copySubmitted([x], c);
-      d.append(t, u, r, w, c);
+      const k = document.createElement('span');
+      k.textContent = 'AI use: ' + x.tokens;
+      d.append(t, u, r, w, ...(x.tokens ? [k] : []), c);
       return d;
     }),
   );
@@ -5009,7 +5188,8 @@ async function submitDone(done, t, formUrl) {
       '\nJob description URL: ' +
       (item.url || 'not known') +
       '\nResume: ' +
-      (item.resume || 'no resume file was attached by ApplyPilot'),
+      (item.resume || 'no resume file was attached by ApplyPilot') +
+      (item.tokens ? '\nAI use: ' + item.tokens : ''),
   );
 }
 const SUBMIT_WATCH = 180000;
@@ -7093,6 +7273,7 @@ $('report').onclick = guard(async () => {
       fields: list.map(pick),
     },
     cards,
+    aiUse: { ...appTokens },
     statusLog: reportLog.slice(),
     snapshot,
   };
