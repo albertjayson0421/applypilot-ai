@@ -504,3 +504,9 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 
 ### v0.5.1
 - Version number only: the 0.4 line had reached v0.4.124, so numbering continues from v0.5.1. No change in behaviour; v0.5.1 is the same code as v0.4.124.
+
+### v0.5.2
+- Tailoring is asked as a stream. While the resume and cover letter are written, the status shows the part the model is on and the words so far ("… experience, job 2 · 640 words so far") instead of one fixed message for minutes. The total time is the model's; it is not shorter.
+- A model that sends nothing within 60 seconds, or stops sending for 60 seconds half-way, is given up then ("Timed out: no answer started within 60s") and the fallback model is tried, instead of waiting the full 3 or 5 minutes. An endpoint that does not support streaming is asked the plain way, as before. Answer generation is not streamed.
+- New: AI use of the current application, under "03 · Review answers": requests the provider answered and the tokens it reported for them (in and out), including failed and cut-off tries. A request without a token count from the provider is said so, never guessed. The count is also in the submit message, kept with the submitted application, added to the problem report (`aiUse`), and starts at zero for the next job. The Settings connection test is not counted.
+- Tests: `stream.test.js`, `token-count.test.js`.
