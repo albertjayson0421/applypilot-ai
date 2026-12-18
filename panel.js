@@ -157,17 +157,24 @@ async function tailorFiles(profile, settings, signal, approve = false) {
         // Permanent Memory is not sent: the files are written from the profile, the prompt file and the job description.
         const ask = (tokens, timeout) =>
           ai(tailorMessages(tailorConfig.prompt.text, profile, [], jd, true), settings, signal, { tokens, timeout });
+        // With these models the normal length limit was not enough last time: start with the higher one, so no request is wasted.
+        const models = [settings.endpoint, settings.model, settings.fallbackModel].map((x) => String(x || '').trim()).join('|');
+        let long = (await chrome.storage.local.get('tailorLong')).tailorLong === models;
         const write = async () => {
           let raw;
-          try {
-            raw = await ask(8000, 180000);
-          } catch (e) {
-            // The model stopped at the length limit (some models write longer, or count their own reasoning): one more try with twice the room.
-            if (!/finish reason: length/.test(e.message)) throw e;
-            signal.throwIfAborted();
-            status('The model stopped before the files were finished; asking once more with a higher length limit…');
-            raw = await ask(16000, 300000);
-          }
+          if (long) raw = await ask(16000, 300000);
+          else
+            try {
+              raw = await ask(8000, 180000);
+            } catch (e) {
+              // The model stopped at the length limit (some models write longer, or count their own reasoning): one more try with twice the room.
+              if (!/finish reason: length/.test(e.message)) throw e;
+              signal.throwIfAborted();
+              long = true;
+              await chrome.storage.local.set({ tailorLong: models });
+              status('The model stopped before the files were finished; asking once more with a higher length limit…');
+              raw = await ask(16000, 300000);
+            }
           return buildReference(raw, profile, []);
         };
         let draft;
@@ -190,7 +197,7 @@ async function tailorFiles(profile, settings, signal, approve = false) {
             String(e.message).slice(0, 120) +
             ').' +
             (/finish reason: length/.test(e.message)
-              ? ' The model stopped before finishing, twice; choose another model in Settings.'
+              ? ' The model stopped before finishing, also with the higher length limit; choose another model in Settings.'
               : /did not return JSON|broken JSON/.test(e.message)
                 ? ' The model answered in the wrong format, twice; try again later or choose another model in Settings.'
                 : ''),

@@ -480,3 +480,8 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - Dropdowns named only by their prompt (Rippling: `aria-label="Select"`): they were listed as "Select (1 of 3)" with no options, so the AI could not answer them. The question is now taken from the text beside the dropdown, and the options are read. A prompt such as "Select", "Search" or "Choose" is never used as a dropdown's name.
 - Uploads: a file is confirmed when the site itself says so ("File resume.pdf uploaded successfully"), also when that message is written for screen readers only. Before, a site that empties its file input and shows a shortened name got "attachment not confirmed" after a 20 second wait, although the file was attached. A message that the upload failed is not taken as confirmation.
 - Tests: `prompt-label.test.js`. The live form sits behind a Cloudflare check that blocks automated browsers, so this was checked on a copy of the form's structure, not on the live site.
+
+### v0.4.121
+
+- Tailoring: when the model stops before the files are finished and the second request with the higher length limit is needed, ApplyPilot remembers that for the models in Settings. The next job starts with the higher limit, so the first request (about a minute and a half) is no longer wasted every time. Changing the model or the endpoint goes back to the normal limit.
+- Tests: `tailor.test.js`.
