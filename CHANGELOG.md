@@ -501,3 +501,6 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - Submit: when the website confirms later than ApplyPilot's wait after the click (a captcha to solve, a slow server; Lever "Application submitted!" came after about 20 seconds), the application was not recorded and its data was not cleared. The tab is now watched for 3 more minutes: when the confirmation appears, the application is recorded and cleared as usual. Any other action in the panel ends the watch.
 - Pressing Submit application again on the site's confirmation page records the application instead of saying "Scan form first". Nothing is clicked a second time.
 - Tests: `submit-watch.test.js`.
+
+### v0.5.1
+- Version number only: the 0.4 line had reached v0.4.124, so numbering continues from v0.5.1. No change in behaviour; v0.5.1 is the same code as v0.4.124.
