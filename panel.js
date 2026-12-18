@@ -285,11 +285,16 @@ let memory = { facts: {}, knowledge: [], answers: {} },
 const dismissedLearning = new Set();
 let busy = false,
   generation = null;
+// After a Submit click the site did not confirm in time (a captcha, a slow server): the tab is watched a while longer.
+let pendingSubmit = null,
+  lastPending = null;
 const guard =
   (fn, canStop = false) =>
   async () => {
     if (busy) return;
     busy = true;
+    lastPending = pendingSubmit;
+    pendingSubmit = null;
     $('spinner').hidden = false;
     document.querySelectorAll('button').forEach((b) => (b.disabled = true));
     if (canStop) {
@@ -4980,9 +4985,70 @@ if ($('submittedClear'))
     showSubmitted();
     status('Submitted applications list cleared.');
   });
+// The website confirmed the submission: the application is recorded and its data is cleared for the next job.
+async function submitDone(done, t, formUrl) {
+  // The record of this application is read before its data is cleared.
+  const item = submittedItem({
+    jd: $('jd').value,
+    formUrl: formUrl || t.url,
+    resume: appliedResume,
+    title: tailored?.title,
+    pageTitle: t.title,
+  });
+  await clearApplication();
+  submitted = [item, ...submitted].slice(0, 200);
+  await chrome.storage.local.set({ submitted });
+  showSubmitted();
+  $('submitanyway').hidden = true;
+  status(
+    'Submitted successfully: the website shows "' +
+      done.confirmation +
+      '". Job description, answers and approvals were cleared automatically. Ready for a new job.' +
+      '\nJob title: ' +
+      (item.title || 'not known') +
+      '\nJob description URL: ' +
+      (item.url || 'not known') +
+      '\nResume: ' +
+      (item.resume || 'no resume file was attached by ApplyPilot'),
+  );
+}
+const SUBMIT_WATCH = 180000;
+// Keeps looking at the tab after an unconfirmed click. Any other action in the panel ends the watch.
+function watchSubmit(p) {
+  pendingSubmit = p;
+  const tick = async () => {
+    if (pendingSubmit !== p) return;
+    if (Date.now() > p.until) return void (pendingSubmit = null);
+    if (!busy) {
+      const done = await p.check();
+      if (done && pendingSubmit === p && !busy) {
+        pendingSubmit = null;
+        busy = true;
+        try {
+          await submitDone(done, p.t, p.formUrl);
+        } catch (e) {
+          status(e.message);
+        } finally {
+          busy = false;
+          counter();
+        }
+        return;
+      }
+    }
+    setTimeout(tick, 2000);
+  };
+  setTimeout(tick, 2000);
+}
 async function submitApplication(force) {
   const t = await tab();
   $('submitanyway').hidden = true;
+  // Submit pressed again while the earlier click is still being watched: the site may have confirmed in the meantime.
+  const earlier = lastPending;
+  lastPending = null;
+  if (earlier && Date.now() <= earlier.until && t.id === earlier.t.id) {
+    const done = await earlier.check();
+    if (done) return submitDone(done, earlier.t, earlier.formUrl);
+  }
   if (!fields.length || !(await samePage(t))) throw Error('Scan form first, then review the filled form before submitting.');
   const info = await run(t, submitPage, [false], target.frameId);
   if (!info?.found)
@@ -5078,32 +5144,7 @@ async function submitApplication(force) {
         await new Promise((x) => setTimeout(x, 1200));
       }
     }
-  if (done) {
-    // The record of this application is read before its data is cleared.
-    const item = submittedItem({
-      jd: $('jd').value,
-      formUrl: target?.url || t.url,
-      resume: appliedResume,
-      title: tailored?.title,
-      pageTitle: t.title,
-    });
-    await clearApplication();
-    submitted = [item, ...submitted].slice(0, 200);
-    await chrome.storage.local.set({ submitted });
-    showSubmitted();
-    status(
-      'Submitted successfully: the website shows "' +
-        done.confirmation +
-        '". Job description, answers and approvals were cleared automatically. Ready for a new job.' +
-        '\nJob title: ' +
-        (item.title || 'not known') +
-        '\nJob description URL: ' +
-        (item.url || 'not known') +
-        '\nResume: ' +
-        (item.resume || 'no resume file was attached by ApplyPilot'),
-    );
-    return;
-  }
+  if (done) return submitDone(done, t, target?.url);
   if (!r?.clicked) {
     status(
       r?.disabled
@@ -5119,15 +5160,30 @@ async function submitApplication(force) {
   } catch {}
   if (!now?.found) r = { ...r, still: false };
   else r = { ...r, still: true, invalid: now.invalid };
+  // A captcha or a slow site can confirm later than the wait above: the tab is watched for a few more minutes.
+  watchSubmit({
+    t,
+    formUrl: target?.url,
+    until: Date.now() + SUBMIT_WATCH,
+    check: async () => {
+      // Only the tab the form was in counts, and only while it is the one in view.
+      if ((await tab().catch(() => null))?.id !== t.id) return null;
+      const a = await look();
+      const hit = a && !a.left ? fresh(a) : null;
+      return hit ? { ...a, confirmation: hit[1] } : null;
+    },
+  });
+  const watching =
+    '\nThis tab is watched for ' + SUBMIT_WATCH / 60000 + ' more minutes: when the website confirms, the application is recorded.';
   status(
-    r.still && (r.invalid || r.alert)
+    (r.still && (r.invalid || r.alert)
       ? 'Clicked "' +
-          r.label +
-          '", but the website still shows the form' +
-          (r.invalid ? ' with ' + r.invalid + ' field(s) to fix' : '') +
-          (r.alert ? ' ("' + r.alert + '")' : '') +
-          '. Submission not confirmed: fix them on the website and submit again.'
-      : 'Clicked "' + r.label + '". Check the website for the confirmation message.',
+        r.label +
+        '", but the website still shows the form' +
+        (r.invalid ? ' with ' + r.invalid + ' field(s) to fix' : '') +
+        (r.alert ? ' ("' + r.alert + '")' : '') +
+        '. Submission not confirmed: fix them on the website and submit again.'
+      : 'Clicked "' + r.label + '". Check the website for the confirmation message.') + watching,
   );
 }
 $('submitapp').onclick = guard(() => submitApplication(false));
