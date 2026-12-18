@@ -485,3 +485,9 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 
 - Tailoring: when the model stops before the files are finished and the second request with the higher length limit is needed, ApplyPilot remembers that for the models in Settings. The next job starts with the higher limit, so the first request (about a minute and a half) is no longer wasted every time. Changing the model or the endpoint goes back to the normal limit.
 - Tests: `tailor.test.js`.
+
+### v0.4.122
+
+- Submit check: in a question with several tick boxes, the boxes you did not tick were counted as "fields on the website empty or invalid" and blocked Submit (Greenhouse: "Desktop; Enterprise; Embedded; …"). When at least one box of the group is ticked, the question is answered and nothing is reported. A group with no box ticked, and a single unticked box of its own, are still reported.
+- After "Submit anyway": fields that were already counted before the click no longer cut the wait for the site's answer short. Before, ApplyPilot gave up after a few seconds and said "Submission not confirmed" while the site was still sending the form, so a "Thank you for applying" page that came later was missed and the application was not recorded. Only a new error message or newly marked fields shorten the wait now, and the form is looked at once more before anything is reported.
+- Tests: `submit-group.test.js`.

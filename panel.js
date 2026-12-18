@@ -368,6 +368,18 @@ async function submitPage(click) {
       .replace(/^\s*\*\s*|\s*\*\s*$/g, '')
       .slice(0, 80);
   };
+  // An unticked box in a group of tick boxes where another box is ticked: the question is answered, the box itself is not a field to fix.
+  const answeredGroup = (e) => {
+    if (e.type !== 'checkbox' || e.checked) return false;
+    const g = e.closest('fieldset,[role=group],[role=radiogroup]');
+    const mates = [
+      ...new Set([
+        ...(g ? g.querySelectorAll('input[type=checkbox]') : []),
+        ...(e.name ? [...document.querySelectorAll('input[type=checkbox]')].filter((x) => x.name === e.name && x.form === e.form) : []),
+      ]),
+    ];
+    return mates.length > 1 && mates.some((x) => x !== e && x.checked);
+  };
   // Fields the site marks invalid, native required fields that are empty, and aria-required text fields that are empty.
   const problems = () => [
     ...new Set(
@@ -377,6 +389,7 @@ async function submitPage(click) {
         ),
       ]
         .filter((e) => e.type !== 'hidden' && (visible(e) || Array.from(e.labels || []).some(visible)))
+        .filter((e) => !answeredGroup(e))
         .filter(
           (e) =>
             e.getAttribute('aria-invalid') === 'true' ||
@@ -406,12 +419,21 @@ async function submitPage(click) {
       )
       .filter((t) => t.length > 2);
   const old = new Set(alerts());
+  const invalidBefore = invalid();
   b.scrollIntoView({ block: 'center' });
   b.click();
   await new Promise((r) => setTimeout(r, 2500));
   // Only a message that appeared after the click counts: an older notice (for example "Autofill completed!") is not a submit error.
   const alert = alerts().find((t) => !old.has(t)) || '';
-  return { found: true, label, clicked: true, invalid: invalid(), still: b.isConnected && visible(b), alert: alert.slice(0, 200) };
+  return {
+    found: true,
+    label,
+    clicked: true,
+    invalid: invalid(),
+    invalidBefore,
+    still: b.isConnected && visible(b),
+    alert: alert.slice(0, 200),
+  };
 }
 function submitResult() {
   const t = String(document.body?.innerText || document.body?.textContent || '').replace(/\s+/g, ' ');
@@ -5035,7 +5057,8 @@ async function submitApplication(force) {
   // Wording that was already on the page before the click is not a confirmation; wording that is new, or appears more often, is.
   const fresh = (a) => (a?.snippets || []).find(([k]) => (a.phrases[k] || 0) > (before.phrases?.[k] || 0));
   if (before && !r?.disabled)
-    for (let n = 0, max = r?.still && (r.invalid || r.alert) ? 3 : 14; n < max && !done; n++) {
+    // Only what the click itself brought up (a new message, more fields marked) shortens the wait: fields that were already counted before the click say nothing about it.
+    for (let n = 0, max = r?.still && (r.invalid > (r.invalidBefore || 0) || r.alert) ? 3 : 14; n < max && !done; n++) {
       const a = await look();
       const hit = a && !a.left ? fresh(a) : null;
       if (hit) done = { ...a, confirmation: hit[1] };
@@ -5078,6 +5101,13 @@ async function submitApplication(force) {
     );
     return;
   }
+  // The state right after the click may be out of date by now (the site was still sending the form): look once more.
+  let now = null;
+  try {
+    now = await run(t, submitPage, [false], frame);
+  } catch {}
+  if (!now?.found) r = { ...r, still: false };
+  else r = { ...r, still: true, invalid: now.invalid };
   status(
     r.still && (r.invalid || r.alert)
       ? 'Clicked "' +
