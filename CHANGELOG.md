@@ -468,3 +468,9 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - Application form shown in a popup (jobs.workable.com "Apply now"): the scan closed a dropdown with the Escape key, and on such a site Escape closes the whole popup, form included. The fill then found no fields ("Unable to locate field"). ApplyPilot no longer sends Escape to anything inside a popup (modal dialog); dropdowns and calendars there are closed with a click. Outside a popup nothing changes.
 - Content the site has switched off (`inert`), such as a collapsed feedback survey, is no longer scanned as a question.
 - Tests: `modal-escape.test.js`. Checked live on a jobs.workable.com form with a dummy resume (scan three times, fill by upload and by import); nothing was submitted.
+
+### v0.4.119
+
+- Cover letter as text: when a form has a text box for the cover letter ("Cover Letter:") in place of a file upload, the cover letter that was written and confirmed for this application is put there as plain text. No AI request is made for it, so a busy model no longer leaves the box empty. Text you typed on the card yourself is kept.
+- Not used when: no tailored files were confirmed for this application, the box already has text on the site, or the letter is longer than the box allows. Then the AI drafts the answer as before. A question that only mentions a cover letter is not treated as the letter box.
+- Tests: `letter-text.test.js`.

@@ -62,6 +62,32 @@ const isCoverField = (f) =>
   !f.media &&
   /cover[\s-]*letter|motivation(?:al)? letter|letter of (?:motivation|interest|intent)/i.test(f.question) &&
   !/\b(resumes?|résumés?|cvs?|curriculum vitae)\b/i.test(f.question);
+// A text box that asks for the cover letter itself ("Cover Letter:"), not a question that only mentions one.
+const isLetterText = (f) =>
+  ['textarea', 'text'].includes(f.type) &&
+  !f.options?.length &&
+  /^\W*(?:(?:please|your|my|a|an|add|paste|write|enter|type|include)\s+)*(?:cover[\s-]*letter|motivation(?:al)? letter|letter of (?:motivation|interest|intent))(?:\s+text)?\W*(?:optional\W*)?$/i.test(
+    f.question,
+  );
+// The confirmed cover letter of this application as plain text, for a form that has a text box in place of a file upload.
+const letterText = (s) =>
+  String(s || '')
+    .replace(/\*\*/g, '')
+    .split(/\n\s*\n/)
+    .map((p) =>
+      p
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .join('\n'),
+    )
+    .filter(Boolean)
+    .join('\n\n');
+const letterFor = (f) =>
+  tailored?.confirmed && tailored.letter && !f.existing && isLetterText(f) && (!f.maxLength || tailored.letter.length <= f.maxLength)
+    ? tailored.letter
+    : '';
+const LETTER_NOTE = 'The text of the cover letter you confirmed for this application.';
 // Tailored files (tailor.js) are kept in memory for one job description and take the place of the saved files for that job.
 let tailorConfig = { on: false, prompt: null, folder: '' },
   tailored = null,
@@ -4148,12 +4174,19 @@ function renderTailorStep() {
     const { profile = {} } = await chrome.storage.local.get('profile');
     const done = buildConfirmed(tailored.draft, profile);
     const title = tailored.draft.data.title || '';
-    tailored = { jd: tailored.jd, title, resume: done.resume, cover: done.cover, facts: done.facts, confirmed: true };
+    const letter = letterText(tailored.draft.data.coverLetter);
+    tailored = { jd: tailored.jd, title, resume: done.resume, cover: done.cover, facts: done.facts, letter, confirmed: true };
     // Kept for this application only, never in the permanent Memory.
     await chrome.storage.local.set({
-      tailorSession: { jd: tailored.jd, title, resume: done.resume, cover: done.cover, facts: done.facts },
+      tailorSession: { jd: tailored.jd, title, resume: done.resume, cover: done.cover, facts: done.facts, letter },
     });
     fields.forEach((x, k) => {
+      // A cover letter text box gets the confirmed letter, unless the user wrote their own text there.
+      if (letterFor(x) && !answers[k]?.userEdited) {
+        answers[k] = { value: letterFor(x), note: LETTER_NOTE, verified: true, approved: false };
+        changes.set(k, 'new');
+        return;
+      }
       if (!answers[k]?.tailored) return;
       const att = tailoredFor(x);
       answers[k] = att
@@ -5676,6 +5709,11 @@ async function generate(auto = false, signal, retryOnly = false, autoRetried = f
     if (old) {
       if (eligible.includes(f)) changes.set(i, 'unchanged');
       return { ...answers[i], value: old, approved: !!$('approve' + i)?.checked };
+    }
+    if (letterFor(f)) {
+      // No AI call: the letter was already written and confirmed for this job.
+      changes.set(i, 'new');
+      return { value: letterFor(f), note: LETTER_NOTE, verified: true, approved: !!(auto || settings.autoApprove) };
     }
     if (!f.existing && choiceFactKind(f)) {
       const choice = savedChoice(f, profile.info || '', memory);
