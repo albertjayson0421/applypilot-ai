@@ -842,6 +842,8 @@ $('grant').onclick = guard(async () => {
 // run(t, fillPage, [items, url], ...): run() swaps those markers for pageAgent('scan') / pageAgent('fill', ...).
 async function pageAgent(mode, ...agentArgs) {
   async function scanPage() {
+    // An application form shown in a popup (modal dialog): the Escape key would close the whole popup, form included, so it is never sent to anything inside one.
+    const modalOf = (x) => x?.closest?.('dialog[open],[aria-modal=true]') || null;
     const token = crypto.randomUUID();
     const out = [];
     const seen = new Set();
@@ -1364,6 +1366,8 @@ async function pageAgent(mode, ...agentArgs) {
       if (['radio', 'checkbox'].includes(el.type) && getComputedStyle(el.labels?.[0] || el).visibility === 'hidden') continue;
       if (
         el.closest('.ashby-application-form-input-yesno') ||
+        /* Content the site has switched off (inert) cannot be used by a person either, e.g. a collapsed feedback survey. */
+        el.closest('[inert]') ||
         (el.getAttribute('aria-hidden') === 'true' && !enh && !(el.type === 'file' && el.parentElement?.getClientRects().length)) ||
         honeypot(el) ||
         phoneCountry(el) ||
@@ -2004,7 +2008,7 @@ async function pageAgent(mode, ...agentArgs) {
             lazy = readNow();
           }
           if (e.getAttribute('aria-expanded') === 'true') {
-            for (const ty of ['keydown', 'keyup'])
+            for (const ty of modalOf(e) ? [] : ['keydown', 'keyup'])
               e.dispatchEvent(
                 new KeyboardEvent(ty, { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, composed: true, cancelable: true }),
               );
@@ -2173,6 +2177,7 @@ async function pageAgent(mode, ...agentArgs) {
           }
         }
         const key = (t, k) => {
+            if (k === 'Escape' && modalOf(t)) return;
             for (const ty of ['keydown', 'keyup'])
               t.dispatchEvent(
                 new KeyboardEvent(ty, {
@@ -2459,6 +2464,8 @@ async function pageAgent(mode, ...agentArgs) {
     return { url: location.href, fields: out };
   }
   async function fillPage(items, url) {
+    // An application form shown in a popup (modal dialog): the Escape key would close the whole popup, form included, so it is never sent to anything inside one.
+    const modalOf = (x) => x?.closest?.('dialog[open],[aria-modal=true]') || null;
     if (location.href !== url) throw Error('Page changed; rescan');
     globalThis.__applypilotStop = false;
     const results = [];
@@ -2675,7 +2682,8 @@ async function pageAgent(mode, ...agentArgs) {
       ].some((c) => c.getClientRects().length && !c.querySelector('input[data-applypilot]:not([role=combobox])'));
     const closeCalendar = async (x) => {
       if (!calendarOpen()) return;
-      for (const t of [x, document.body]) {
+      const modal = modalOf(x);
+      for (const t of modal ? [] : [x, document.body]) {
         t.dispatchEvent(
           new KeyboardEvent('keydown', {
             key: 'Escape',
@@ -2692,7 +2700,7 @@ async function pageAgent(mode, ...agentArgs) {
       }
       x.blur?.();
       for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'])
-        document.body.dispatchEvent(new MouseEvent(t, { bubbles: true, composed: true, cancelable: true, view: window }));
+        (modal || document.body).dispatchEvent(new MouseEvent(t, { bubbles: true, composed: true, cancelable: true, view: window }));
       await pause(120);
     };
     // Hidden <select> behind a widget (Select2, Chosen, Choices…): the widget beside it, and the select behind a widget element.
@@ -2750,7 +2758,7 @@ async function pageAgent(mode, ...agentArgs) {
         tapIt(opt[opt.length - 1]);
         await new Promise((r) => setTimeout(r, 200));
       }
-      if (w.querySelector('[aria-expanded=true]') || w.matches('[aria-expanded=true]'))
+      if (!modalOf(w) && (w.querySelector('[aria-expanded=true]') || w.matches('[aria-expanded=true]')))
         document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true }));
     };
     // Place text contains an answer part; a country name also matches its ISO code (Philippines = PH / PHL).
@@ -2910,7 +2918,7 @@ async function pageAgent(mode, ...agentArgs) {
       }
       const close = () => {
         if (c.tagName !== 'SELECT' && c.getAttribute('aria-expanded') === 'true') {
-          c.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true }));
+          if (!modalOf(c)) c.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true }));
           if (c.getAttribute('aria-expanded') === 'true' && c.tagName === 'INPUT') c.blur();
           if (c.getAttribute('aria-expanded') === 'true') tap(c);
         }
@@ -3469,6 +3477,7 @@ async function pageAgent(mode, ...agentArgs) {
         return null;
       };
       const key = (t, k) => {
+          if (k === 'Escape' && modalOf(t)) return;
           for (const ty of ['keydown', 'keyup'])
             t.dispatchEvent(
               new KeyboardEvent(ty, {
@@ -3702,7 +3711,7 @@ async function pageAgent(mode, ...agentArgs) {
       if (a.datePicker && e.readOnly && iso) {
         const r = await pickCalendar(e, iso);
         if (r) return r;
-        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true }));
+        if (!modalOf(e)) document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true }));
       }
       const lifted = !e.isContentEditable && e.readOnly && a.datePicker;
       if (lifted) e.readOnly = false;

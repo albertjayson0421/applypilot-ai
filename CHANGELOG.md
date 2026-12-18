@@ -462,3 +462,9 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 
 - Tailoring: when the model answers with plain text or broken JSON instead of the resume data, ApplyPilot asks once more before falling back to the saved file. Before, one such answer ended tailoring ("the model did not return JSON"). If it happens twice, the Resume card says so.
 - Tests: `tailor.test.js`.
+
+### v0.4.118
+
+- Application form shown in a popup (jobs.workable.com "Apply now"): the scan closed a dropdown with the Escape key, and on such a site Escape closes the whole popup, form included. The fill then found no fields ("Unable to locate field"). ApplyPilot no longer sends Escape to anything inside a popup (modal dialog); dropdowns and calendars there are closed with a click. Outside a popup nothing changes.
+- Content the site has switched off (`inert`), such as a collapsed feedback survey, is no longer scanned as a question.
+- Tests: `modal-escape.test.js`. Checked live on a jobs.workable.com form with a dummy resume (scan three times, fill by upload and by import); nothing was submitted.
