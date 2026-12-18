@@ -1600,9 +1600,18 @@ async function pageAgent(mode, ...agentArgs) {
         }
         return '';
       };
+      // A dropdown whose only name is its own prompt (aria-label "Select", "Search…") has no name there: the question is the text beside it.
+      const promptOnly = (x) =>
+        x.matches('[role=combobox],[aria-haspopup=listbox]') &&
+        (placeholder(x.getAttribute('aria-label')) ||
+          /^(?:search|type to search|select or search|textbox|combobox|listbox|dropdown|open|toggle)$/i.test(
+            String(x.getAttribute('aria-label') || '')
+              .replace(/[\s.…]+$/, '')
+              .trim(),
+          ));
       const label = (x) =>
         named(x) ||
-        (genericUpload(x.getAttribute('aria-label'), x) ? '' : x.getAttribute('aria-label')) ||
+        (genericUpload(x.getAttribute('aria-label'), x) || promptOnly(x) ? '' : x.getAttribute('aria-label')) ||
         (x.getAttribute('aria-labelledby') || '')
           .split(/\s+/)
           .map((id) => document.getElementById(id)?.innerText || '')
@@ -1990,6 +1999,9 @@ async function pageAgent(mode, ...agentArgs) {
           }
         }
         const old = out.find((f) => e.getAttribute('data-applypilot') === f.id + '-0');
+        // No name found here, but the main pass already found the question for this same dropdown: keep it, so its options are still read.
+        if ((!q || placeholder(q) || q === shown) && old && old.type === 'combobox' && !placeholder(old.question) && old.question !== shown)
+          q = old.question;
         if (!q || placeholder(q) || q === shown || q.length > 500) continue;
         if (!old && out.some((f) => f.question === q && ['combobox', 'select-one', 'select-multiple'].includes(f.type))) continue;
         if (old && old.type !== 'combobox') continue;
@@ -3113,11 +3125,18 @@ async function pageAgent(mode, ...agentArgs) {
         const sized = text.startsWith(name) && /^[\s·•,(\-–]*\d+(?:[.,]\d+)?\s?(?:b|bytes|kb|mb)\)?$/i.test(text.slice(name.length));
         // A long file name may be shown in two pieces (start + ending) so the middle can be shortened: compare without spaces too.
         const split = x.children.length > 1 && text.replace(/\s+/g, '') === name.replace(/\s+/g, '');
+        // The site's own message about this file ("File resume.pdf uploaded successfully"), also one written for screen readers.
+        const said =
+          text.includes(name) &&
+          text.length <= name.length + 60 &&
+          /\b(?:uploaded|attached|added)\b/i.test(text.replace(name, ' ')) &&
+          !/\b(?:not|fail|failed|error|unable|could ?n.t|cannot|invalid|too large)\b/i.test(text.replace(name, ' '));
         const exact =
           text === name ||
           own === name ||
           sized ||
           split ||
+          said ||
           norm(x.getAttribute('title')) === name ||
           norm(x.getAttribute('aria-label')) === name;
         if (!exact) continue;

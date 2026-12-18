@@ -474,3 +474,9 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - Cover letter as text: when a form has a text box for the cover letter ("Cover Letter:") in place of a file upload, the cover letter that was written and confirmed for this application is put there as plain text. No AI request is made for it, so a busy model no longer leaves the box empty. Text you typed on the card yourself is kept.
 - Not used when: no tailored files were confirmed for this application, the box already has text on the site, or the letter is longer than the box allows. Then the AI drafts the answer as before. A question that only mentions a cover letter is not treated as the letter box.
 - Tests: `letter-text.test.js`.
+
+### v0.4.120
+
+- Dropdowns named only by their prompt (Rippling: `aria-label="Select"`): they were listed as "Select (1 of 3)" with no options, so the AI could not answer them. The question is now taken from the text beside the dropdown, and the options are read. A prompt such as "Select", "Search" or "Choose" is never used as a dropdown's name.
+- Uploads: a file is confirmed when the site itself says so ("File resume.pdf uploaded successfully"), also when that message is written for screen readers only. Before, a site that empties its file input and shows a shortened name got "attachment not confirmed" after a 20 second wait, although the file was attached. A message that the upload failed is not taken as confirmation.
+- Tests: `prompt-label.test.js`. The live form sits behind a Cloudflare check that blocks automated browsers, so this was checked on a copy of the form's structure, not on the live site.
