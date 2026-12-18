@@ -510,3 +510,7 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - A model that sends nothing within 60 seconds, or stops sending for 60 seconds half-way, is given up then ("Timed out: no answer started within 60s") and the fallback model is tried, instead of waiting the full 3 or 5 minutes. An endpoint that does not support streaming is asked the plain way, as before. Answer generation is not streamed.
 - New: AI use of the current application, under "03 · Review answers": requests the provider answered and the tokens it reported for them (in and out), including failed and cut-off tries. A request without a token count from the provider is said so, never guessed. The count is also in the submit message, kept with the submitted application, added to the problem report (`aiUse`), and starts at zero for the next job. The Settings connection test is not counted.
 - Tests: `stream.test.js`, `token-count.test.js`.
+
+### v0.5.3
+- Problem report: the status log now records why each model try failed (model name and the provider's reason, such as a timeout, a rate limit or an HTTP error), not only "Provider unavailable". When a tailoring answer has the wrong format, the log records which fault it was and the length of the answer. The status line is unchanged and the answer text is not kept.
+- Tests: `try-reason.test.js`.

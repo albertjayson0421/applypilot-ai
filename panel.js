@@ -212,8 +212,10 @@ async function tailorFiles(profile, settings, signal, approve = false) {
               status('The model stopped before the files were finished; asking once more with a higher length limit…');
               raw = await ask(16000, 300000);
             }
+          answerLength = String(raw ?? '').length;
           return buildReference(raw, profile, []);
         };
+        let answerLength = 0;
         let draft;
         try {
           draft = await write();
@@ -221,6 +223,8 @@ async function tailorFiles(profile, settings, signal, approve = false) {
           // The model answered with plain text or broken JSON (free models do this now and then): one more try.
           if (!/did not return JSON|broken JSON/.test(e.message)) throw e;
           signal.throwIfAborted();
+          // For the problem report: which format fault it was and how long the answer was (the answer itself is not kept).
+          logStatus('Wrong format: ' + String(e.message).slice(0, 120) + ' · answer of ' + answerLength + ' characters');
           status('The model did not answer in the expected format; asking once more…');
           draft = await write();
         }
@@ -4900,6 +4904,20 @@ async function discoverFree(config, signal) {
   signal.throwIfAborted();
   return result;
 }
+function tryNote(model, e) {
+  const why = String(e?.message || e || 'unknown reason')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 160);
+  return (
+    'Model ' +
+    String(model).slice(0, 80) +
+    ' failed' +
+    (e?.httpStatus && !/HTTP \d/.test(why) ? ' (HTTP ' + e.httpStatus + ')' : '') +
+    ': ' +
+    why
+  );
+}
 async function ai(messages, settings, signal, options = {}) {
   if (!settings.consent) throw Error('Configure API consent first');
   const config = await apiConfig(settings);
@@ -4945,6 +4963,8 @@ async function ai(messages, settings, signal, options = {}) {
       signal.throwIfAborted();
       last = e;
       errors.push(model + ': ' + e.message);
+      // The reason of every failed try goes to the problem report (not to the status line), so a report shows why a model was dropped.
+      logStatus(tryNote(model, e));
       const incompatible = incompatibleError(e);
       if (!incompatible && (!e.retryable || /length/.test(e.message))) {
         throw e;
