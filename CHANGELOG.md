@@ -496,3 +496,8 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - AI requests: a provider can answer "200 OK" and still carry a failure of its own (a host that timed out or is overloaded). Before, its reason was thrown away ("finish reason: unknown") and the fallback model was not tried, so tailoring waited three minutes and ended with nothing. Now the provider's reason is shown, and the fallback model is tried.
 - Tailoring note for this case: "The provider sent no text back; try again later or choose another model in Settings."
 - Tests: `provider-error.test.js` (8 new).
+
+### v0.4.124
+- Submit: when the website confirms later than ApplyPilot's wait after the click (a captcha to solve, a slow server; Lever "Application submitted!" came after about 20 seconds), the application was not recorded and its data was not cleared. The tab is now watched for 3 more minutes: when the confirmation appears, the application is recorded and cleared as usual. Any other action in the panel ends the watch.
+- Pressing Submit application again on the site's confirmation page records the application instead of saying "Scan form first". Nothing is clicked a second time.
+- Tests: `submit-watch.test.js`.
