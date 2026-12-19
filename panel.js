@@ -1857,6 +1857,9 @@ async function pageAgent(mode, ...agentArgs) {
           .replace(/\s*\n\s*\(?required\)?\s*$/i, '')
           .replace(/\s*\n\s*/g, ' ')
           .trim() || 'Unlabeled field';
+      // A slider always holds a number, so a value says nothing: it is answered only once it was moved off the position the page set.
+      const sliderMoved = (x) =>
+        x.type === 'range' && /\d/.test(x.getAttribute('value') || '') && Number(x.value) !== Number(x.getAttribute('value'));
       const options =
         type === 'radio'
           ? group.map((x, i) => ({ value: String(i), label: label(x) || x.value }))
@@ -1881,9 +1884,15 @@ async function pageAgent(mode, ...agentArgs) {
             ? validOption(el.selectedOptions[0])
               ? optionKey(el.selectedOptions[0])
               : ''
-            : !options.length && ['text', 'email', 'tel', 'url', 'textarea'].includes(type)
-              ? String(el.value || '').trim()
-              : '',
+            : sliderMoved(el)
+              ? el.value
+              : !options.length && ['text', 'email', 'tel', 'url', 'textarea'].includes(type)
+                ? String(el.value || '').trim()
+                : '',
+        // A slider: its limits tell the panel and the model which numbers it takes.
+        ...(el.type === 'range'
+          ? { range: { min: el.min === '' ? 0 : Number(el.min), max: el.max === '' ? 100 : Number(el.max), step: Number(el.step) || 1 } }
+          : {}),
         required:
           el.required ||
           el.getAttribute('aria-required') === 'true' ||
@@ -1910,14 +1919,16 @@ async function pageAgent(mode, ...agentArgs) {
             ? group.some((x) => x.checked)
             : type === 'checkbox'
               ? el.checked || el.getAttribute('aria-checked') === 'true'
-              : !!(el.tagName === 'SELECT'
-                  ? Array.from(el.selectedOptions).some(validOption)
-                  : (el.value &&
-                      !(
-                        (el.type === 'tel' || /^tel/.test(el.autocomplete || '') || el.inputMode === 'tel') &&
-                        /^\s*\(?\+\d{1,4}\)?\s*$/.test(el.value)
-                      )) ||
-                    (el.textContent && type === 'contenteditable')),
+              : el.type === 'range'
+                ? sliderMoved(el)
+                : !!(el.tagName === 'SELECT'
+                    ? Array.from(el.selectedOptions).some(validOption)
+                    : (el.value &&
+                        !(
+                          (el.type === 'tel' || /^tel/.test(el.autocomplete || '') || el.inputMode === 'tel') &&
+                          /^\s*\(?\+\d{1,4}\)?\s*$/.test(el.value)
+                        )) ||
+                      (el.textContent && type === 'contenteditable')),
         manual:
           type === 'file' ||
           type === 'select-multiple' ||
@@ -3843,6 +3854,63 @@ async function pageAgent(mode, ...agentArgs) {
     // Text boxes, text areas, date fields, phone numbers and native selects: everything that takes a typed value.
     async function fillValue(a, e, els) {
       if (['checkbox', 'file', 'password', 'select-multiple'].includes(e.type)) return 'Manual field';
+      // A slider: set the number and tell the page, as dragging the handle does.
+      if (e.tagName === 'INPUT' && e.type === 'range') {
+        const lo = e.min === '' ? 0 : Number(e.min),
+          hi = e.max === '' ? 100 : Number(e.max),
+          m = String(a.value)
+            .replace(/,/g, '')
+            .match(/-?\d+(?:\.\d+)?/),
+          n = m ? Number(m[0]) : NaN;
+        if (!Number.isFinite(n)) return 'This is a slider: enter a number from ' + lo + ' to ' + hi;
+        if (n < lo || n > hi) return 'Out of range: the slider goes from ' + lo + ' to ' + hi;
+        const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), 'value')?.set;
+        const put = () => {
+          setter ? setter.call(e, String(n)) : (e.value = String(n));
+          for (const name of ['input', 'change']) e.dispatchEvent(new Event(name, { bubbles: true, composed: true }));
+        };
+        put();
+        await wait(80);
+        // A drawn slider over a hidden native one shows its number only after a pointer gesture: press its bar where the number sits.
+        const box = e.getBoundingClientRect(),
+          drawn =
+            (box.width <= 2 || box.height <= 2 || getComputedStyle(e).opacity === '0') &&
+            Array.from(e.parentElement?.children || []).find((x) => {
+              const r = x.getBoundingClientRect();
+              return x !== e && /slider|range|track/i.test(x.getAttribute('class') || '') && r.width > 40 && r.width > r.height;
+            });
+        if (drawn && e.isConnected && hi > lo) {
+          const r = drawn.getBoundingClientRect(),
+            knob = drawn.querySelector('[class*=handle i],[class*=thumb i]')?.getBoundingClientRect().width || 0,
+            span = r.width - knob,
+            y = r.top + r.height / 2,
+            P = window.PointerEvent || MouseEvent;
+          let x = r.left + knob / 2 + ((n - lo) / (hi - lo)) * span;
+          for (let tries = 0; tries < 5; tries++) {
+            const o = { bubbles: true, composed: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons: 1, view: window };
+            const up = { ...o, buttons: 0 };
+            drawn.dispatchEvent(new P('pointerdown', { ...o, pointerId: 1, isPrimary: true }));
+            drawn.dispatchEvent(new MouseEvent('mousedown', o));
+            drawn.dispatchEvent(new P('pointermove', { ...o, pointerId: 1, isPrimary: true }));
+            drawn.dispatchEvent(new MouseEvent('mousemove', o));
+            drawn.dispatchEvent(new P('pointerup', { ...up, pointerId: 1, isPrimary: true }));
+            drawn.dispatchEvent(new MouseEvent('mouseup', up));
+            await wait(60);
+            if (!e.isConnected || Number(e.value) === n) break;
+            x = Math.min(r.right - 1, Math.max(r.left + 1, x + ((n - Number(e.value)) / (hi - lo)) * span));
+          }
+          // The press landed beside the number: the form still gets the approved one.
+          if (e.isConnected && Number(e.value) !== n) {
+            put();
+            await wait(80);
+          }
+        }
+        if (!e.isConnected) {
+          await refresh();
+          e = locate(a.id)[0];
+        }
+        return e && Number(e.value) === n ? 'Filled' : 'The slider did not take ' + n + '; set it on the site';
+      }
       if (
         e.tagName === 'SELECT'
           ? validOption(e.selectedOptions[0]) && optionKey(e.selectedOptions[0]) === a.value
@@ -4095,8 +4163,20 @@ function replaceable(f) {
     !f.datePicker &&
     (f.type === 'checkbox-group'
       ? f.options.length > 0
-      : !f.manual && ['text', 'email', 'tel', 'url', 'number', 'search', 'textarea', 'select-one', 'combobox'].includes(f.type))
+      : !f.manual && ['text', 'email', 'tel', 'url', 'number', 'range', 'search', 'textarea', 'select-one', 'combobox'].includes(f.type))
   );
+}
+// A drafted or saved answer for a slider becomes a number the slider can take ("8 years" → 8; above the top → the top).
+function sliderValue(f, text) {
+  const m = String(text)
+    .replace(/,/g, '')
+    .match(/-?\d+(?:\.\d+)?/);
+  if (!f.range || !m) return null;
+  const { min, max, step } = f.range,
+    n = Number(m[0]);
+  let v = Math.min(max, Math.max(min, n));
+  if (step > 0) v = Math.min(max, Number((min + Math.round((v - min) / step) * step).toFixed(6)));
+  return { value: String(v), moved: v !== n, said: m[0] };
 }
 function countryDefault(f, info) {
   if (
@@ -4349,7 +4429,7 @@ function render() {
     const box = document.createElement('div');
     box.className = 'field';
     const title = document.createElement('strong');
-    title.textContent = f.question + ' (' + f.type + ')';
+    title.textContent = f.question + ' (' + (f.range ? 'slider, ' + f.range.min + ' to ' + f.range.max : f.type) + ')';
     box.append(title);
     const change = changes.get(i);
     if (change) {
@@ -6000,7 +6080,8 @@ function screeningValue(f, info) {
     };
   }
   if (topic && !topic.text) return null;
-  if (f.type === 'number' && !/^-?\d+(?:\.\d+)?$/.test(value)) return null;
+  if ((f.type === 'number' || f.range) && !/^-?\d+(?:\.\d+)?$/.test(value)) return null;
+  if (f.range && (Number(value) < f.range.min || Number(value) > f.range.max)) return null;
   if (f.maxLength && value.length > f.maxLength) return null;
   return { value, exact: true, note: 'Matched ' + label + ' (' + value + ').' };
 }
@@ -6108,6 +6189,17 @@ function normalizeAnswer(a, f) {
     }
     v = d;
   }
+  if (f.range && v) {
+    const r = sliderValue(f, v);
+    if (!r)
+      return { value: '', note: 'AI suggested ' + v.slice(0, 60) + '; enter a number from ' + f.range.min + ' to ' + f.range.max + '.' };
+    return {
+      value: r.value,
+      note: r.moved
+        ? 'The draft says ' + r.said + '; the slider goes from ' + f.range.min + ' to ' + f.range.max + '. Check the number.'
+        : String(a.note || ''),
+    };
+  }
   if (f.maxLength && v.length > f.maxLength) return { note: 'Draft exceeds field limit; shorten before entering.', value: '' };
   return { value: v, note: String(a.note || (!v ? 'Please confirm or enter the answer manually.' : '')) };
 }
@@ -6190,6 +6282,10 @@ async function generate(auto = false, signal, retryOnly = false, autoRetried = f
       }
       v = d;
     }
+    if (v && f.range) {
+      const r = sliderValue(f, v);
+      v = r && !r.moved ? r.value : '';
+    }
     if (!v && dobQuestion(f)) {
       changes.set(i, 'attention');
       return { note: 'Add "Date of birth: YYYY-MM-DD" to Profile; not sent to AI.' };
@@ -6260,6 +6356,7 @@ async function generate(auto = false, signal, retryOnly = false, autoRetried = f
       type: f.type,
       options: f.options.length > 200 ? [] : f.options,
       maxLength: f.maxLength,
+      ...(f.range ? { type: 'number', min: f.range.min, max: f.range.max, step: f.range.step, format: 'one number, digits only' } : {}),
       ...(f.datePicker || f.type === 'date' ? { dateFormat: f.dateFormat || 'YYYY-MM-DD' } : {}),
       verifiedKnowledge: relevantKnowledge(memory, activeJD, f.question),
       preferences: questionPrompts.get(f.id) || '',
