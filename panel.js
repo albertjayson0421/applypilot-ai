@@ -4960,26 +4960,8 @@ async function modelRequest(
     if (answered) count(null);
   }
 }
-// AI use of the current application: requests the provider answered and the tokens it reported for them.
+// AI use of the current application: requests the provider answered and the tokens it reported for them. Kept for the problem report only; it is not shown in the panel.
 let appTokens = { requests: 0, in: 0, out: 0, unknown: 0 };
-const tokenText = (t) =>
-  t?.requests
-    ? t.requests +
-      ' request' +
-      (t.requests === 1 ? '' : 's') +
-      ' · ' +
-      t.in.toLocaleString('en-US') +
-      ' tokens in · ' +
-      t.out.toLocaleString('en-US') +
-      ' tokens out' +
-      (t.unknown ? ' · ' + t.unknown + ' without a token count from the provider' : '')
-    : '';
-function showTokens() {
-  const el = $('tokenUse');
-  if (!el) return;
-  el.hidden = !appTokens.requests;
-  el.textContent = appTokens.requests ? 'AI use for this application: ' + tokenText(appTokens) : '';
-}
 function noteUsage(u) {
   const a = Number(u?.prompt_tokens ?? u?.input_tokens),
     b = Number(u?.completion_tokens ?? u?.output_tokens);
@@ -4989,19 +4971,16 @@ function noteUsage(u) {
     appTokens.out += b;
   } else appTokens.unknown++;
   Promise.resolve(chrome.storage.local.set({ appTokens })).catch(() => {});
-  showTokens();
 }
 async function clearTokens() {
   appTokens = { requests: 0, in: 0, out: 0, unknown: 0 };
   await chrome.storage.local.remove('appTokens');
-  showTokens();
 }
 Promise.resolve()
   .then(() => chrome.storage.local.get('appTokens'))
   .then((r) => {
     const t = r?.appTokens;
     if (t && [t.requests, t.in, t.out, t.unknown].every(Number.isFinite) && !appTokens.requests) appTokens = t;
-    showTokens();
   })
   .catch(() => {});
 const incompatibleModels = new Set();
@@ -5366,7 +5345,6 @@ function submittedItem({ jd, formUrl, resume, title, pageTitle }) {
     resume: clean(resume),
     title: clean(title || (jdUrl ? lines[0] : '') || pageTitle),
     at: Date.now(),
-    ...(tokenText(appTokens) ? { tokens: tokenText(appTokens) } : {}),
   };
 }
 function showSubmitted() {
@@ -5395,9 +5373,7 @@ function showSubmitted() {
       c.textContent = 'Copy';
       c.title = 'Copy job URL, resume name and job title';
       c.onclick = () => copySubmitted([x], c);
-      const k = document.createElement('span');
-      k.textContent = 'AI use: ' + x.tokens;
-      d.append(t, u, r, w, ...(x.tokens ? [k] : []), c);
+      d.append(t, u, r, w, c);
       return d;
     }),
   );
@@ -5461,8 +5437,7 @@ async function submitDone(done, t, formUrl) {
       '\nJob description URL: ' +
       (item.url || 'not known') +
       '\nResume: ' +
-      (item.resume || 'no resume file was attached by ApplyPilot') +
-      (item.tokens ? '\nAI use: ' + item.tokens : ''),
+      (item.resume || 'no resume file was attached by ApplyPilot'),
   );
 }
 const SUBMIT_WATCH = 180000;
