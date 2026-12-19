@@ -89,7 +89,7 @@ const letterFor = (f) =>
     : '';
 const LETTER_NOTE = 'The text of the cover letter you confirmed for this application.';
 // Tailored files (tailor.js) are kept in memory for one job description and take the place of the saved files for that job.
-let tailorConfig = { on: false, prompt: null, folder: '' },
+let tailorConfig = { on: false, prompt: null, folder: '', noReview: false },
   tailored = null,
   // The user's answer to the question asked after a scan: 'tailor', 'saved', or null when it was not asked.
   tailorChoice = null;
@@ -156,6 +156,39 @@ function tailorProgress(text) {
     (part ? part + (jobs ? ', job ' + jobs : '') + ' · ' : '') +
     words.toLocaleString('en-US') +
     ' words so far'
+  );
+}
+const tailoredNote = () =>
+  tailored?.unreviewed
+    ? 'Written for this job and used without your review (setting in Profile). View it in the resume step.'
+    : 'Confirmed by you for this application.';
+// The written files become the files of this application: final PDFs, their content for Generate answers, the letter text.
+// byUser: the user read them and confirmed; otherwise the "without my review" setting took them over unread.
+async function adoptTailored(profile, byUser) {
+  const done = buildConfirmed(tailored.draft, profile);
+  const title = tailored.draft.data.title || '';
+  const letter = letterText(tailored.draft.data.coverLetter);
+  const extra = byUser ? {} : { unreviewed: true, missing: tailored.draft.missing.slice(0, 60) };
+  const kept = { jd: tailored.jd, title, resume: done.resume, cover: done.cover, facts: done.facts, letter, ...extra };
+  tailored = { ...kept, confirmed: true };
+  // Kept for this application only, never in the permanent Memory.
+  await chrome.storage.local.set({ tailorSession: kept });
+  fields.forEach((x, k) => {
+    // A cover letter text box gets the letter, unless the user wrote their own text there.
+    if (letterFor(x) && !answers[k]?.userEdited) {
+      answers[k] = { value: letterFor(x), note: LETTER_NOTE, verified: true, approved: false };
+      changes.set(k, 'new');
+      return;
+    }
+    if (!answers[k]?.tailored) return;
+    const att = tailoredFor(x);
+    answers[k] = att ? { value: att.name, note: tailoredNote(), verified: true, approved: false, tailored: true } : {};
+  });
+  logStatus(
+    (byUser ? 'Files confirmed by the user' : 'Files used without review (setting) · beyond the profile: ' + (extra.missing || []).length) +
+      ' · ' +
+      done.facts.length +
+      ' lines kept for this application',
   );
 }
 async function tailorFiles(profile, settings, signal, approve = false) {
@@ -230,6 +263,8 @@ async function tailorFiles(profile, settings, signal, approve = false) {
         }
         tailored = { jd, draft };
         logStatus('Reference files built · beyond the profile: ' + tailored.draft.missing.length);
+        // The user's setting: the files are used at once, without the reading step.
+        if (tailorConfig.noReview) await adoptTailored(profile, false);
       } catch (e) {
         signal.throwIfAborted();
         tailored = null;
@@ -256,7 +291,7 @@ async function tailorFiles(profile, settings, signal, approve = false) {
       answers[i] = {
         value: att.name,
         // The user's confirmation in the resume step was the review: from here the file is approved like a saved one.
-        note: 'Confirmed by you for this application.',
+        note: tailoredNote(),
         verified: true,
         approved: !!approve,
         tailored: true,
@@ -4209,7 +4244,11 @@ function renderTailorStep() {
   };
   if (tailored?.confirmed) {
     note.textContent =
-      'Confirmed files for this application: ' +
+      (tailored.unreviewed
+        ? 'Files for this application, used without your review (setting in Profile). Beyond your profile they contain: ' +
+          ((tailored.missing || []).join('; ') || 'nothing the check could find') +
+          '. Files: '
+        : 'Confirmed files for this application: ') +
       [tailored.resume, tailored.cover]
         .filter(Boolean)
         .map((x) => x.name)
@@ -4218,6 +4257,20 @@ function renderTailorStep() {
       'Generate answers uses their content, and Fill attaches them like your other answers.';
     if (tailored.resume) button('View tailored resume', () => openAttachment(tailored.resume), false);
     if (tailored.cover) button('View tailored cover letter', () => openAttachment(tailored.cover), false);
+    if (tailored.unreviewed)
+      button('Use my saved files instead', async () => {
+        tailorChoice = 'saved';
+        tailored = null;
+        await chrome.storage.local.remove('tailorSession');
+        answers.forEach((a, i) => {
+          if (a?.tailored) answers[i] = {};
+        });
+        seedResume();
+        render();
+        status(
+          'Your saved resume and cover letter will be used. Generate answers again if answers were already written from the tailored resume.',
+        );
+      });
     return;
   }
   if (!draft) {
@@ -4230,9 +4283,13 @@ function renderTailorStep() {
       await tailorFiles(profile, settings, signal);
       render();
       status(
-        tailored
-          ? 'The resume and cover letter for this job are ready to read in the resume step.'
-          : 'The files were not tailored; see the note on the upload card.',
+        tailored?.unreviewed
+          ? 'The resume and cover letter for this job are on the upload cards, used without your review (setting in Profile) · beyond your profile: ' +
+              (tailored.missing || []).length +
+              '. You can view them in the resume step.'
+          : tailored
+            ? 'The resume and cover letter for this job are ready to read in the resume step.'
+            : 'The files were not tailored; see the note on the upload card.',
       );
     });
     return;
@@ -4268,35 +4325,8 @@ function renderTailorStep() {
   button('Use these files for this application', async () => {
     if (!c.checked) throw Error('Tick the statement first. Without it your saved files are used.');
     const { profile = {} } = await chrome.storage.local.get('profile');
-    const done = buildConfirmed(tailored.draft, profile);
-    const title = tailored.draft.data.title || '';
-    const letter = letterText(tailored.draft.data.coverLetter);
-    tailored = { jd: tailored.jd, title, resume: done.resume, cover: done.cover, facts: done.facts, letter, confirmed: true };
-    // Kept for this application only, never in the permanent Memory.
-    await chrome.storage.local.set({
-      tailorSession: { jd: tailored.jd, title, resume: done.resume, cover: done.cover, facts: done.facts, letter },
-    });
-    fields.forEach((x, k) => {
-      // A cover letter text box gets the confirmed letter, unless the user wrote their own text there.
-      if (letterFor(x) && !answers[k]?.userEdited) {
-        answers[k] = { value: letterFor(x), note: LETTER_NOTE, verified: true, approved: false };
-        changes.set(k, 'new');
-        return;
-      }
-      if (!answers[k]?.tailored) return;
-      const att = tailoredFor(x);
-      answers[k] = att
-        ? {
-            value: att.name,
-            note: 'Confirmed by you for this application.',
-            verified: true,
-            approved: false,
-            tailored: true,
-          }
-        : {};
-    });
+    await adoptTailored(profile, true);
     seedResume();
-    logStatus('Files confirmed by the user · ' + done.facts.length + ' lines kept for this application');
     render();
     status('The confirmed files are on the upload cards. Click Generate answers, then fill.');
   });
@@ -5545,7 +5575,11 @@ $('scan').onclick = guard(async (signal) => {
     status(fields.length + ' fields detected');
     if (
       confirm(
-        'This form has a resume or cover letter upload.\n\nTailor your resume and cover letter for this job?\n\nOK: write them now. You read and confirm them before they are used.\n' +
+        'This form has a resume or cover letter upload.\n\nTailor your resume and cover letter for this job?\n\nOK: write them now. ' +
+          (tailorConfig.noReview
+            ? 'They are used without your review (setting in Profile).'
+            : 'You read and confirm them before they are used.') +
+          '\n' +
           (empty ? 'Cancel: use the files saved in your profile.' : 'Cancel: keep the file that is already on the site.'),
       )
     ) {
@@ -5556,9 +5590,13 @@ $('scan').onclick = guard(async (signal) => {
       status(
         fields.length +
           ' fields detected · ' +
-          (tailored
-            ? 'A resume and cover letter for this job are ready: read and confirm them in the resume step. Then click Generate answers.'
-            : 'The files were not tailored; see the note on the upload card. Then click Generate answers.'),
+          (tailored?.unreviewed
+            ? 'A resume and cover letter for this job are on the upload cards, used without your review (setting in Profile) · beyond your profile: ' +
+              (tailored.missing || []).length +
+              '. Click Generate answers.'
+            : tailored
+              ? 'A resume and cover letter for this job are ready: read and confirm them in the resume step. Then click Generate answers.'
+              : 'The files were not tailored; see the note on the upload card. Then click Generate answers.'),
       );
     } else {
       tailorChoice = 'saved';
@@ -6838,6 +6876,20 @@ $('tailorFolder').onchange = async () => {
   await chrome.storage.local.set({ tailor: tailorConfig });
   status('Copies of attached tailored files go to Downloads' + (tailorConfig.folder ? '/' + tailorConfig.folder : '') + '.');
 };
+if ($('tailorNoReview'))
+  $('tailorNoReview').onchange = async () => {
+    const box = $('tailorNoReview');
+    if (
+      box.checked &&
+      !confirm(
+        'Use tailored files without reading them first?\n\nThe model can write skills or experience that are not in your profile. Without the review they are attached to the form and used in your answers unread. You can still view the files in the resume step before you fill or submit.',
+      )
+    )
+      box.checked = false;
+    tailorConfig.noReview = box.checked;
+    await chrome.storage.local.set({ tailor: tailorConfig });
+    status(tailorConfig.noReview ? 'Tailored files are used without review.' : 'Tailored files wait for your review, as before.');
+  };
 $('tailorOn').onchange = async () => {
   tailorConfig.on = $('tailorOn').checked;
   await saveTailor();
@@ -6920,9 +6972,10 @@ document.querySelectorAll('[data-page]').forEach(
   showResume();
   coverAttachment = (await chrome.storage.local.get('coverAttachment')).coverAttachment || null;
   showCover();
-  tailorConfig = { on: false, prompt: null, folder: '', ...((await chrome.storage.local.get('tailor')).tailor || {}) };
+  tailorConfig = { on: false, prompt: null, folder: '', noReview: false, ...((await chrome.storage.local.get('tailor')).tailor || {}) };
   $('tailorOn').checked = !!tailorConfig.on;
   $('tailorFolder').value = tailorConfig.folder || '';
+  if ($('tailorNoReview')) $('tailorNoReview').checked = !!tailorConfig.noReview;
   {
     // Confirmed files and facts of an application that is still open.
     submitted = (await chrome.storage.local.get('submitted')).submitted || [];
