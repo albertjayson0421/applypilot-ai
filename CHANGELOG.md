@@ -524,3 +524,8 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 ### v0.5.5
 - New setting in Profile, off by default: "Use the tailored files without my review". When it is on, the resume and cover letter written for a job go onto the upload cards as soon as they are written, without the reading and confirming step, and Generate answers uses their content. The status and the resume step say that the files were not reviewed and list what they contain beyond the profile; the files can still be viewed, and "Use my saved files instead" goes back to the saved files. Switching the setting on asks for confirmation. With the setting off nothing changes.
 - Tests: `tailor-noreview.test.js`.
+
+### v0.5.6
+- Slider questions (for example "How many years of experience…" on Teamtailor forms) are answered and filled. A slider always holds a number, so an untouched one was read as "already filled on the site": its card was locked ("Existing value preserved"), no answer was drafted and nothing was filled. Now a slider counts as answered only after it was moved; its card shows the limits ("slider, 0 to 30"), can be edited, and the model is told the smallest and largest number. A draft such as "10+ years" becomes 10; a number above the top becomes the top with a note to check it.
+- Filling sets the number and, where the site draws its own slider over a hidden one, also presses the drawn bar at that number, so the number shown on the site changes too. A number outside the slider is refused with a message instead of being changed silently.
+- Tests: `range.test.js`; live check `live-range.js` (fills the two sliders on a public form, never submits).
