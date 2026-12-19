@@ -520,3 +520,7 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - Fix: the job title of a submitted application (status, Submitted list, Copy, name of the saved resume copy) is the heading of the job posting read by "Scan job description". The title the model wrote on the resume is only the fallback. A careers page heading such as "Acme Careers" is not taken for a job title.
 - The status after a scan names the job title that was read.
 - Tests: `jd-frame.test.js`; live check `live-jd-frame.js`.
+
+### v0.5.5
+- New setting in Profile, off by default: "Use the tailored files without my review". When it is on, the resume and cover letter written for a job go onto the upload cards as soon as they are written, without the reading and confirming step, and Generate answers uses their content. The status and the resume step say that the files were not reviewed and list what they contain beyond the profile; the files can still be viewed, and "Use my saved files instead" goes back to the saved files. Switching the setting on asks for confirmation. With the setting off nothing changes.
+- Tests: `tailor-noreview.test.js`.
