@@ -542,3 +542,10 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 
 ### v0.5.9
 - Removed the update from GitHub added in v0.5.8 (Settings → Updates, the version check when the panel opens, and `update.js`). ApplyPilot no longer contacts GitHub. The AI-use line stays removed.
+
+### v0.5.10
+
+- A number box (for example a salary question) drops anything that is not a plain number, so an answer such as "$15,000" or "15000 USD" left it empty and the card said "Check validation". The fill now gives the box the number alone ("$15,000" → 15000, "15k" → 15000). An answer with two numbers ("15000-18000") or with none is not guessed at: the card asks for one number.
+- The AI is told that a number box takes one number, digits only.
+- When a question already has an option chosen on the site, the card now says which option it is and that ApplyPilot does not change a choice made on the site, instead of only "Skipped existing radio".
+- Ashby shows "Hooray, you've applied!" after submitting. That wording was not known as a confirmation, so the application was not recorded and the panel kept waiting. "You've applied" / "You have applied" now counts as the website's confirmation.

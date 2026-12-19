@@ -522,7 +522,7 @@ function submitResult() {
   const t = String(document.body?.innerText || document.body?.textContent || '').replace(/\s+/g, ' ');
   const all = [
     ...t.matchAll(
-      /thank(?:s| you)(?: so much| very much)? for (?:applying|your (?:application|interest|submission))|(?:your )?application (?:has been |was |is )?(?:successfully )?(?:submitted|received|sent)\b|successfully (?:submitted|applied)|we(?:'ve| have) (?:successfully )?received your application|application complete\b/gi,
+      /thank(?:s| you)(?: so much| very much)? for (?:applying|your (?:application|interest|submission))|(?:your )?application (?:has been |was |is )?(?:successfully )?(?:submitted|received|sent)\b|successfully (?:submitted|applied)|we(?:['’]ve| have) (?:successfully )?received your application|application complete\b|you(?:['’]ve| have)(?: now| successfully)? applied\b(?! (?:to|for|filters?)\b)/gi,
     ),
   ];
   const m = all[0];
@@ -3906,6 +3906,23 @@ async function pageAgent(mode, ...agentArgs) {
         ? 'Filled'
         : 'Check validation';
     }
+    // The one number written in an answer, as a number box takes it: "$15,000" → 15000, "15k USD per year" → 15000. Two numbers ("15000-18000") or none → null.
+    function plainNumber(text) {
+      const s = String(text)
+        .trim()
+        .replace(/(\d)[ \u00a0\u202f](?=\d{3}(?!\d))/g, '$1');
+      if (/^-?\d+(?:\.\d+)?$/.test(s)) return s;
+      const found = s.match(/(?<![\d.,])-?\d[\d,]*(?:\.\d+)?(?:k(?![a-z]))?/gi) || [];
+      if (found.length !== 1) return null;
+      let t = found[0];
+      const k = /k$/i.test(t);
+      if (k) t = t.slice(0, -1);
+      if (/^-?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(t)) t = t.replace(/,/g, '');
+      else if (/^-?\d+,\d{1,2}$/.test(t)) t = t.replace(',', '.');
+      else if (t.includes(',')) return null;
+      const n = Number(t) * (k ? 1000 : 1);
+      return Number.isFinite(n) ? String(n) : null;
+    }
     // Text boxes, text areas, date fields, phone numbers and native selects: everything that takes a typed value.
     async function fillValue(a, e, els) {
       if (['checkbox', 'file', 'password', 'select-multiple'].includes(e.type)) return 'Manual field';
@@ -3965,6 +3982,13 @@ async function pageAgent(mode, ...agentArgs) {
           e = locate(a.id)[0];
         }
         return e && Number(e.value) === n ? 'Filled' : 'The slider did not take ' + n + '; set it on the site';
+      }
+      // A number box drops anything that is not a plain number ("$15,000" leaves it empty): hand it the number alone.
+      if (e.tagName === 'INPUT' && e.type === 'number') {
+        const n = plainNumber(a.value);
+        if (n === null) return 'This box takes one number, digits only (for example 15000). Edit the answer and fill again.';
+        if (e.value !== '' && Number(e.value) === Number(n)) return 'Filled';
+        a.value = n;
       }
       if (
         e.tagName === 'SELECT'
@@ -6387,6 +6411,7 @@ async function generate(auto = false, signal, retryOnly = false, autoRetried = f
       options: f.options.length > 200 ? [] : f.options,
       maxLength: f.maxLength,
       ...(f.range ? { type: 'number', min: f.range.min, max: f.range.max, step: f.range.step, format: 'one number, digits only' } : {}),
+      ...(f.type === 'number' && !f.range ? { format: 'one number, digits only' } : {}),
       ...(f.datePicker || f.type === 'date' ? { dateFormat: f.dateFormat || 'YYYY-MM-DD' } : {}),
       verifiedKnowledge: relevantKnowledge(memory, activeJD, f.question),
       preferences: questionPrompts.get(f.id) || '',
@@ -6725,6 +6750,29 @@ async function fill(verifiedOnly = false, signal) {
         'Not filled: the site already has "' +
         String(f.existingValue).slice(0, 60) +
         '". To replace it with the answer here, tick Approve for filling and fill again.';
+    }
+  }
+  // A choice was already made on the site after the scan: say which one, and show it on the card. A choice on the site is never changed.
+  const chosen = items.filter((a, j) => results[j] === 'Skipped existing radio' && !fields[a.i].existing);
+  if (chosen.length) {
+    let now = null;
+    try {
+      now = (await run(t, scanPage, [], target.frameId))?.fields;
+    } catch {}
+    const key = (f) => f.type + '|' + String(f.question).trim().toLowerCase() + '|' + JSON.stringify(f.options);
+    for (const a of chosen) {
+      const f = fields[a.i],
+        m = (now || []).filter((x) => key(x) === key(f));
+      if (m.length !== 1 || !m[0].existing) continue;
+      f.existing = true;
+      f.existingValue = m[0].existingValue || '';
+      if (answers[a.i]) answers[a.i].approved = false;
+      $('approve' + a.i).checked = false;
+      const label = f.options.find((o) => o.value === f.existingValue)?.label;
+      $('answer' + a.i).parentElement.querySelector('.note').textContent =
+        'Not filled: the site already has ' +
+        (label ? '"' + String(label).slice(0, 60) + '"' : 'an option') +
+        ' selected for this question. ApplyPilot does not change a choice already made on the site; change it there if it is not your answer.';
     }
   }
   const halted = results.filter((x) => /^Stopped before/.test(x)).length;
