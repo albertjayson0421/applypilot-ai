@@ -514,3 +514,9 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 ### v0.5.3
 - Problem report: the status log now records why each model try failed (model name and the provider's reason, such as a timeout, a rate limit or an HTTP error), not only "Provider unavailable". When a tailoring answer has the wrong format, the log records which fault it was and the length of the answer. The status line is unchanged and the answer text is not kept.
 - Tests: `try-reason.test.js`.
+
+### v0.5.4
+- Fix: "Scan job description" now also reads a job posting that the website shows inside an embedded frame of its applicant system (for example a company careers page with a Greenhouse frame). Before, only the page around the frame was read, so the saved job description held no job text and the resume, cover letter and answers were written without it. If ApplyPilot may not read the frame yet, the status says so and offers "Grant embedded form access".
+- Fix: the job title of a submitted application (status, Submitted list, Copy, name of the saved resume copy) is the heading of the job posting read by "Scan job description". The title the model wrote on the resume is only the fallback. A careers page heading such as "Acme Careers" is not taken for a job title.
+- The status after a scan names the job title that was read.
+- Tests: `jd-frame.test.js`; live check `live-jd-frame.js`.
