@@ -1231,11 +1231,27 @@ async function pageAgent(mode, ...agentArgs) {
         .replace(/\s+/g, ' ')
         .trim();
     const radioRefs = (e) => (e.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean);
-    const radioRefText = (ids) => radioText(ids.map((id) => document.getElementById(id)?.textContent || '').join(' '));
+    // A label inside a web component can take its words from a slot: those are read as shown, not from the label's own markup.
+    const radioRefText = (ids) =>
+      radioText(
+        ids
+          .map((id) => {
+            const e = document.getElementById(id);
+            return (e?.querySelector('slot') && e.innerText) || e?.textContent || '';
+          })
+          .join(' '),
+      );
     for (const g of document.querySelectorAll('[role=radiogroup],fieldset')) {
-      const opts = [...g.querySelectorAll('[role=radio]')].filter(
+      // Options of a web-component group are not inside the group element: the page hands them in through a slot.
+      const slotted = new Set(
+        [...g.querySelectorAll('slot')]
+          .filter((sl) => sl.getRootNode() === g.getRootNode() && typeof sl.assignedElements === 'function')
+          .flatMap((sl) => sl.assignedElements({ flatten: true }))
+          .flatMap((x) => (x.matches('[role=radio]') ? [x] : [...x.querySelectorAll('[role=radio]')])),
+      );
+      const opts = [...new Set([...g.querySelectorAll('[role=radio]'), ...slotted])].filter(
         (e) =>
-          e.closest('[role=radiogroup],fieldset') === g &&
+          (slotted.has(e) || e.closest('[role=radiogroup],fieldset') === g) &&
           e.getClientRects().length &&
           e.getAttribute('aria-hidden') !== 'true' &&
           e.getAttribute('aria-disabled') !== 'true' &&
@@ -1264,7 +1280,10 @@ async function pageAgent(mode, ...agentArgs) {
       const q = radioRefText(refs) || radioText(g.getAttribute('aria-label') || g.querySelector('legend')?.textContent) || before();
       if (!q) continue;
       const labels = opts.map(
-        (e) => radioRefText(radioRefs(e).filter((id) => !refs.includes(id))) || radioText(e.getAttribute('aria-label') || e.textContent),
+        (e) =>
+          radioRefText(radioRefs(e).filter((id) => !refs.includes(id))) ||
+          radioText(e.getAttribute('aria-label') || e.textContent) ||
+          radioText(e.innerText || e.getAttribute('label')),
       );
       if (labels.some((x) => !x)) continue;
       const id = token + '-' + out.length;
@@ -2444,6 +2463,40 @@ async function pageAgent(mode, ...agentArgs) {
     const resumeAttached = out.some(
       (f) => f.type === 'file' && f.existing && !f.media && !/cover letter|portfolio|transcript|certificate/i.test(f.question),
     );
+    // An upload box that is not named after a document but whose own section says the site fills the application from the file is the site's resume import.
+    for (const f of out) {
+      if (
+        f.type !== 'file' ||
+        f.media ||
+        /resumes?|résumés?|\bcvs?\b|curriculum vitae|cover letter|portfolio|certificat|transcript|photo|image|picture|avatar|diploma|passport|licen[sc]e/i.test(
+          f.question,
+        )
+      )
+        continue;
+      const e = document.querySelector('[data-applypilot="' + f.id + '-0"]');
+      if (e?.type !== 'file' || (e.accept && !/pdf|docx?|\*\/\*|application\//i.test(e.accept))) continue;
+      for (let r = e.parentElement, d = 0; r && d < 8 && !r.matches('form,body,html'); r = r.parentElement, d++) {
+        if (
+          r.querySelectorAll('input[type=file]').length !== 1 ||
+          r.querySelector('input:not([type=file]):not([type=hidden]),textarea,select')
+        )
+          break;
+        const text = String(r.innerText || r.textContent || '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (text.length > 600) break;
+        if (
+          /\b(?:auto-?\s?complet|auto-?\s?fill|pre-?\s?fill|pre-?\s?populat|populat|import|pars)\w*\b[^.!?]{0,80}\b(?:application|profile|form|details|information|fields)\b/i.test(
+            text,
+          )
+        ) {
+          f.question = 'Resume import — ' + f.question;
+          f.manual = true;
+          f.existing = f.existing || resumeAttached;
+          break;
+        }
+      }
+    }
     // Discover resume-import triggers independently of platform CSS classes.
     for (const b of document.querySelectorAll('button,[role=button],a[aria-haspopup]')) {
       const label = (b.innerText || b.getAttribute('aria-label') || b.textContent || '').trim().replace(/\s+/g, ' ');
@@ -3336,7 +3389,9 @@ async function pageAgent(mode, ...agentArgs) {
         };
         // A drop zone that holds its own file input needs no click at all.
         const own = Array.from(trigger.querySelectorAll('input[type=file]')).filter((x) => !x.disabled);
-        let chosen = own.length === 1 ? own[0] : null;
+        // The import can also be the upload box itself (a file input found by the scan).
+        let chosen =
+          trigger.tagName === 'INPUT' && trigger.type === 'file' && !trigger.disabled ? trigger : own.length === 1 ? own[0] : null;
         window.addEventListener('click', catchPicker, true);
         if (!chosen && trigger.getAttribute('aria-expanded') !== 'true') trigger.click();
         for (let n = 0; n < 12 && !chosen; n++) {
