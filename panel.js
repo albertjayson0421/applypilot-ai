@@ -7774,6 +7774,100 @@ $('importmemory').onchange = async () => {
   }
 };
 $('findergrant').onclick = () => $('grant').click();
+// Job Finder → "Catch job details": what the open page says about the job, shown as a card. Nothing is searched and no AI is asked.
+let caught = null;
+function showCaughtJob(job) {
+  const root = $('jobcatch');
+  root.replaceChildren();
+  if (!job) return;
+  const card = document.createElement('div');
+  card.className = 'memory-record caught-job';
+  const src = { structured: "the page's job data", page: 'page heading', text: 'page text' };
+  for (const [k, label] of CAUGHT_ROWS) {
+    if (!job[k] && !['title', 'company'].includes(k)) continue;
+    const row = document.createElement('p');
+    const b = document.createElement('strong');
+    b.textContent = label;
+    const v = document.createElement('span');
+    v.textContent = job[k] || 'Not found on this page';
+    if (!job[k]) v.className = 'missing';
+    row.append(b, v);
+    if (job[k] && job.from?.[k] === 'text') {
+      const s = document.createElement('small');
+      s.textContent = 'read from the ' + src.text + '; check it';
+      row.append(s);
+    }
+    card.append(row);
+  }
+  const d = document.createElement('details');
+  d.open = true;
+  const sum = document.createElement('summary');
+  sum.textContent =
+    'Job description' +
+    (job.description
+      ? ' · ' + job.description.length.toLocaleString('en-US') + ' characters · from ' + (src[job.from?.description] || 'the page')
+      : '');
+  const pre = document.createElement('div');
+  pre.className = 'caught-description';
+  pre.textContent = job.description || 'Not found on this page.';
+  d.append(sum, pre);
+  card.append(d);
+  const row = document.createElement('div');
+  row.className = 'btn-row';
+  const use = document.createElement('button');
+  use.id = 'catchuse';
+  use.textContent = 'Use as job description';
+  use.title = 'Puts these details into Job context on the Apply tab';
+  use.onclick = guard(async () => {
+    $('jd').value = [job.title, job.url, caughtJobText(job)].join('\n').slice(0, 32000);
+    await chrome.storage.local.set({ jd: $('jd').value });
+    await setJdTitle(job.title);
+    invalidateJD();
+    await endTailorSession();
+    status('JD saved from the caught job details' + (job.title ? ' · Job title: ' + job.title : ''));
+  });
+  const copy = document.createElement('button');
+  copy.id = 'catchcopy';
+  copy.className = 'secondary';
+  copy.textContent = 'Copy all';
+  copy.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(caughtJobText(job));
+      copy.textContent = 'Copied';
+      setTimeout(() => (copy.textContent = 'Copy all'), 1500);
+    } catch {
+      status('Could not copy to the clipboard.');
+    }
+  };
+  row.append(use, copy);
+  card.append(row);
+  root.append(card);
+}
+$('catchjob').onclick = guard(async () => {
+  const t = await tab();
+  const top = await run(t, catchJobFacts),
+    probe = await run(t, jdProbe);
+  let facts = [],
+    frames = [];
+  try {
+    const all = await chrome.scripting.executeScript({ target: { tabId: t.id, allFrames: true }, func: catchJobFacts });
+    facts = all.filter((p) => p.frameId && p.result).map((p) => p.result);
+    const texts = await chrome.scripting.executeScript({ target: { tabId: t.id, allFrames: true }, func: jdProbe });
+    frames = texts.filter((p) => p.frameId && p.result).map((p) => p.result);
+  } catch {}
+  if (!top) throw Error('Could not read this page. Click Grant site access, then try again.');
+  caught = caughtJob([top, ...facts], jdCompose(probe || { url: top.url, title: top.pageTitle, text: '' }, frames));
+  showCaughtJob(caught);
+  const found = CAUGHT_ROWS.filter(([k]) => caught[k] && k !== 'url').length + (caught.description ? 1 : 0);
+  status(
+    'Job details caught · ' +
+      found +
+      ' found' +
+      (caught.title ? ' · ' + caught.title : '') +
+      (caught.company ? ' at ' + caught.company : '') +
+      (caught.structured ? '' : '\nThis page has no job data of its own, so the details were read from its headings and text. Check them.'),
+  );
+});
 let lastFinderMode = 'application';
 const applicationSearch = guard((signal) => {
   lastFinderMode = 'application';

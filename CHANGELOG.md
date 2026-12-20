@@ -590,3 +590,8 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 ### v0.5.17
 
 - Profile: the headings Resume attachment, Cover letter attachment and Tailored resume and cover letter have space above them instead of touching the text before. The help under the Remove saved resume, Remove saved cover letter and Remove prompt file buttons starts on its own line instead of wrapping around the button.
+
+### v0.5.18
+
+- Job Finder: new button "Catch job details from this page". It reads the job title, company, location, remote or on-site, employment type, salary, posting and closing dates, job ID and the job description from the page you have open, and shows them in a card. The page's own job data is used first, then its headings, then its text; a value read from the text is marked "check it". No AI and no search credits are used.
+- The card has "Use as job description" (puts the details into Job context on the Apply tab) and "Copy all".

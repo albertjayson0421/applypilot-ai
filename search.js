@@ -103,3 +103,55 @@ async function searchJob(mode,signal,deep=false){
  if(!ranked.length)say('No URLs retrieved. Expand search diagnostics for provider errors.');say('All discovered URLs are ranked estimates. No live form checks or employer verification.');status('Search complete · '+ranked.length+' ranked URLs · '+secs());
 }
 function filterFinderResults(){const q=$('finderfilter').value.toLowerCase().trim(),mode=$('finderview').value;for(const row of document.querySelectorAll('.finder-result')){const rejected=row.dataset.rejected==='true';row.hidden=!(row.textContent.toLowerCase().includes(q)&&(mode==='all'||(mode==='rejected'?rejected:!rejected)));}}
+
+// "Catch job details" (v0.5.18): what the open page itself says about the job. Structured data first (schema.org JobPosting), then
+// marked-up elements and page headings, then wording in the page text. No network, no AI. Runs inside the page.
+function catchJobFacts(){
+ const clean=v=>String(v??'').replace(/\s+/g,' ').trim();
+ const text=html=>{let s=String(html||'');for(let i=0;i<2&&/<\/?[a-z][^>]*>|&[a-z#0-9]+;/i.test(s);i++){const d=new DOMParser().parseFromString(s.replace(/<(?:br|\/p|\/li|\/h[1-6]|\/div|\/tr|\/ul|\/ol)\b[^>]*>/gi,'$&\n').replace(/<li\b[^>]*>/gi,'$&• '),'text/html');s=d.body.textContent||'';}return s.replace(/[ \t\u00a0]+/g,' ').replace(/ *\n\s*/g,'\n').trim();};
+ const posts=[];
+ for(const s of document.querySelectorAll('script[type="application/ld+json"]')){try{const walk=x=>{if(!x||typeof x!=='object')return;if([x['@type']].flat().includes('JobPosting'))posts.push(x);for(const v of Object.values(x))if(v&&typeof v==='object')walk(v);};walk(JSON.parse(s.textContent));}catch{}}
+ const p=posts[0]||{},from={},out={};
+ const set=(k,v,src)=>{v=k==='description'?String(v||'').trim():clean(v);if(v&&!out[k]){out[k]=v;from[k]=src;}};
+ const name=v=>typeof v==='string'?v:v?.name||v?.legalName||'';
+ const place=l=>{if(!l)return '';if(typeof l==='string')return l;const a=l.address||l;if(typeof a==='string')return a;return [a.addressLocality,a.addressRegion,name(a.addressCountry)].filter(x=>typeof x==='string'&&x).join(', ')||name(l);};
+ const uniq=a=>[...new Set(a.map(clean).filter(Boolean))];
+ const nice=v=>clean(v).replace(/_/g,'-').toLowerCase().replace(/^./,c=>c.toUpperCase());
+ const num=v=>{const n=Number(v);return Number.isFinite(n)&&String(v).trim()!==''?n.toLocaleString('en-US'):clean(v);};
+ // 1. Structured data.
+ set('title',p.title,'structured');set('company',name(p.hiringOrganization),'structured');
+ set('location',uniq([p.jobLocation].flat().map(place)).slice(0,6).join(' · '),'structured');
+ {const remote=/TELECOMMUTE/i.test([p.jobLocationType].flat().join(' ')),where=uniq([p.applicantLocationRequirements].flat().map(name)).slice(0,6).join(', ');if(remote)set('workplace','Remote'+(where?' ('+where+')':''),'structured');}
+ set('employmentType',uniq([p.employmentType].flat().filter(x=>typeof x==='string').flatMap(x=>x.split(',')).map(nice)).join(', '),'structured');
+ {const b=[p.baseSalary,p.estimatedSalary].flat().find(Boolean);if(b){const v=b.value,o=v&&typeof v==='object'?v:{value:v??b.minValue},lo=o.minValue??b.minValue,hi=o.maxValue??b.maxValue,one=o.value;const amount=lo!=null&&hi!=null&&lo!==hi?num(lo)+' – '+num(hi):num(one??lo??hi??'');const unit=clean(o.unitText||b.unitText).toLowerCase();if(amount)set('salary',[clean(b.currency||o.currency),amount,unit?'per '+unit:''].filter(Boolean).join(' '),'structured');}}
+ set('posted',String(p.datePosted||'').slice(0,10),'structured');set('closes',String(p.validThrough||'').slice(0,10),'structured');
+ set('jobId',typeof p.identifier==='object'?p.identifier?.value:p.identifier,'structured');
+ set('description',text(p.description),'structured');
+ // 2. Marked-up elements and headings.
+ const shown=e=>{const s=getComputedStyle(e);return s.display!=='none'&&s.visibility!=='hidden';};
+ const item=n=>{const e=document.querySelector('[itemprop="'+n+'"]');return e?clean(e.getAttribute('content')||e.innerText||e.textContent):'';};
+ const meta=n=>clean(document.querySelector('meta[property="'+n+'"],meta[name="'+n+'"]')?.content);
+ const h1=[...document.querySelectorAll('h1')].filter(shown).map(e=>clean(e.innerText||e.textContent)).find(Boolean)||'';
+ set('title',item('title'),'page');set('title',h1,'page');set('title',meta('og:title')||document.title,'page');
+ set('company',item('hiringOrganization'),'page');set('company',clean(document.querySelector('[class*="company-name" i],[data-testid*="company" i],[class*="companyName" i]')?.innerText).slice(0,150),'page');
+ {const m=(meta('og:title')||document.title).match(/\b(?:at|@)\s+([^|–—·]{2,60}?)(?:\s*(?:[|–—·]| - )|$)/);if(m)set('company',m[1],'page');}
+ set('company',meta('og:site_name'),'page');
+ set('location',item('jobLocation'),'page');set('employmentType',item('employmentType'),'page');set('salary',item('baseSalary'),'page');set('posted',item('datePosted').slice(0,10),'page');
+ // 3. Wording in the page text.
+ const main=document.querySelector('main,article,[role=main]')||document.body,body=String(main.innerText||main.textContent||'').slice(0,30000);
+ {const cur='(?:[$€£₱¥₹]|\\b(?:USD|EUR|GBP|PHP|CAD|AUD|SGD|INR)\\b\\s?)',amt='\\d[\\d,.]*\\s?[kK]?',unit='(?:\\s?(?:\\/|per|an?)\\s?(?:hour|hr|month|mo|year|yr|annum|week|day))';const m=body.match(new RegExp(cur+amt+'\\s?(?:-|–|—|to)\\s?'+cur+'?'+amt+unit+'?','i'))||body.match(new RegExp(cur+amt+unit,'i'));if(m)set('salary',m[0],'text');}
+ {const m=body.match(/\b(full[- ]time|part[- ]time|contract(?:or)?|freelance|internship|temporary)\b/i);if(m)set('employmentType',nice(m[1]),'text');}
+ {const m=body.match(/\b(fully remote|100% remote|remote|hybrid|on[- ]?site)\b/i);if(m)set('workplace',nice(m[1]),'text');}
+ return {...out,url:location.href,pageTitle:document.title,structured:posts.length>0,from};
+}
+// One job from what the page and its frames said. A frame that carries structured job data (an embedded job board) wins over the page around it.
+function caughtJob(results,made){
+ const list=(results||[]).filter(Boolean),top=list[0]||{},best=list.find(x=>x.structured)||top;
+ const job={...top,...Object.fromEntries(Object.entries(best).filter(([,v])=>v)),url:top.url||best.url,from:{...top.from,...best.from}};
+ if(made?.embedded&&made.heading&&!best.structured){job.title=made.heading;job.from.title='page';}
+ if(!job.description&&made?.jd){job.description=made.jd.split('\n').slice(2).join('\n').trim();job.from.description='text';}
+ job.title=String(job.title||'').slice(0,200);job.company=String(job.company||'').slice(0,150);job.description=String(job.description||'').slice(0,30000);
+ return job;
+}
+const CAUGHT_ROWS=[['title','Job title'],['company','Company'],['location','Location'],['workplace','Workplace'],['employmentType','Employment type'],['salary','Salary'],['posted','Posted'],['closes','Closes'],['jobId','Job ID'],['url','Page']];
+function caughtJobText(job){return [...CAUGHT_ROWS.filter(([k])=>job[k]).map(([k,l])=>l+': '+job[k]),'','Job description:',job.description||'(not found on this page)'].join('\n');}
