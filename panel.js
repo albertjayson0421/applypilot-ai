@@ -270,7 +270,7 @@ async function tailorFiles(profile, settings, signal, approve = false) {
         tailored = null;
         return fallback(
           'Tailoring failed (' +
-            String(e.message).slice(0, 200) +
+            String(e.summary || e.message).slice(0, 300) +
             ').' +
             (/finish reason: length/.test(e.message)
               ? ' The model stopped before finishing, also with the higher length limit; choose another model in Settings.'
@@ -5098,9 +5098,13 @@ async function ai(messages, settings, signal, options = {}) {
   let candidates = [...new Set([preferredModels.get(scope), primary, alternate].filter(allowed))];
   let errors = [],
     last,
-    attempted = new Set();
-  for (let attempt = 0; attempt < (freeOnly ? 3 : 2); attempt++) {
+    attempted = new Set(),
+    slow = 0,
+    neverStarted = '';
+  // Free-only: a refusal (HTTP 429) costs a second, so more free models get a turn; only tries that took long are limited to three.
+  for (let attempt = 0; attempt < (freeOnly ? 8 : 2) && slow < 3; attempt++) {
     signal.throwIfAborted();
+    const began = Date.now();
     let model = candidates.find(
       (id) =>
         !attempted.has(id) &&
@@ -5131,6 +5135,8 @@ async function ai(messages, settings, signal, options = {}) {
       signal.throwIfAborted();
       last = e;
       errors.push(model + ': ' + e.message);
+      if (Date.now() - began > 15000) slow++;
+      if (/no answer started within/.test(e.message) && !neverStarted) neverStarted = model;
       // The reason of every failed try goes to the problem report (not to the status line), so a report shows why a model was dropped.
       logStatus(tryNote(model, e));
       const incompatible = incompatibleError(e);
@@ -5145,7 +5151,47 @@ async function ai(messages, settings, signal, options = {}) {
       status(incompatible ? 'Incompatible model skipped; checking alternative…' : 'Provider unavailable; checking alternative model…');
     }
   }
+  // Nothing else is left and one model had accepted the request without starting within a minute: it gets one long wait.
+  if (options.stream && neverStarted) {
+    signal.throwIfAborted();
+    status('No other model is available; waiting up to 3 minutes for ' + neverStarted.slice(0, 80) + ' to start…');
+    try {
+      const result = await modelRequest(messages, config, neverStarted, signal, {
+        tokens: options.tokens || 4096,
+        timeout: (options.timeout || 30000) + 120000,
+        startTimeout: 180000,
+        stream: true,
+        onText: options.onText,
+        onUsage: noteUsage,
+      });
+      preferredModels.set(scope, neverStarted);
+      return result;
+    } catch (e) {
+      signal.throwIfAborted();
+      last = e;
+      errors.push(neverStarted + ': ' + e.message);
+      logStatus(tryNote(neverStarted, e));
+      if (!e.retryable || /length/.test(e.message)) throw e;
+      modelCooldown.set(scope + '|' + neverStarted, Date.now() + 45000);
+    }
+  }
   const failure = Error(errors.join(' | ') || 'Models cooling down; retry in about 45 seconds or change settings.');
+  // Short form for a card note: how many tries, and each different reason once.
+  if (errors.length) {
+    const reasons = new Map();
+    for (const x of errors) {
+      const why = x
+        .slice(x.indexOf(': ') + 2)
+        .replace(/\s+/g, ' ')
+        .slice(0, 70);
+      reasons.set(why, (reasons.get(why) || 0) + 1);
+    }
+    failure.summary =
+      'no model answered, ' +
+      errors.length +
+      (errors.length === 1 ? ' try: ' : ' tries: ') +
+      [...reasons].map(([why, n]) => n + '× ' + why).join('; ');
+  }
   failure.providerUnavailable = true;
   failure.httpStatus = last?.httpStatus;
   throw failure;

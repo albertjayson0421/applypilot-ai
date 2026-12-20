@@ -549,3 +549,9 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - The AI is told that a number box takes one number, digits only.
 - When a question already has an option chosen on the site, the card now says which option it is and that ApplyPilot does not change a choice made on the site, instead of only "Skipped existing radio".
 - Ashby shows "Hooray, you've applied!" after submitting. That wording was not known as a confirmation, so the application was not recorded and the panel kept waiting. "You've applied" / "You have applied" now counts as the website's confirmation.
+
+### v0.5.11
+
+- Free-only mode: a model that refuses at once (HTTP 429) no longer uses up one of three tries. Up to eight free models are tried; only tries that took long are still limited to three.
+- A model that accepted the request but did not start within a minute gets one wait of up to 3 minutes when no other model is left (resume and cover letter writing). Paid models: the two set models only, as before.
+- The upload card note after a failed tailoring is whole and short: how many tries, and each reason once.
