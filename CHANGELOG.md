@@ -595,3 +595,18 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 
 - Job Finder: new button "Catch job details from this page". It reads the job title, company, location, remote or on-site, employment type, salary, posting and closing dates, job ID and the job description from the page you have open, and shows them in a card. The page's own job data is used first, then its headings, then its text; a value read from the text is marked "check it". No AI and no search credits are used.
 - The card has "Use as job description" (puts the details into Job context on the Apply tab) and "Copy all".
+
+
+### v0.5.19
+
+- Job Finder, "Find original application URL": the employer's own list of open jobs is checked on Greenhouse, Lever, Ashby, Workable, SmartRecruiters and Recruitee. The employer's board is taken from links on the posting and in the search results, and guessed from the company name. A job with the same title found there is open now and is ranked first ("open now in the employer's own job list"), also when the web search did not return it; with several, the one in the same location comes first. This uses no search credits and no AI.
+- A job on a board the posting itself links to stays on top even if the AI check disagrees. A board found only by guessing the company name is still checked by the AI.
+- A different seniority level (Senior against Lead, or no level) no longer counts as the same job: such results are marked "different seniority level" and ranked lower.
+- Search diagnostics list every employer job list that was read and how many open jobs it had.
+
+
+### v0.5.20
+
+- Job Finder: "Catch job details from this job description". Paste the job description into the new box (empty: the job description on the Apply tab is used) and the job title, company, location, workplace, employment type and salary are read from that text. A page that lists several jobs can no longer mix them up. Labelled lines ("Job title:", "Company:") and plain wording are read without AI; one short AI request is used only when the text does not label the title and company, and a value from the AI is kept only when the text itself contains it.
+- After that, "Find original application URL" and "Find job description URL" search for the caught job and do not read the open page (its links and its other jobs are ignored). "Clear caught job" goes back to reading the page.
+- The page reader is still there as "Read the open page instead", for a page that shows one job.
