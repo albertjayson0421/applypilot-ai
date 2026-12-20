@@ -618,3 +618,9 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - When nothing convincing comes back, a sentence of the job description is searched once, in quotes, next to the broader search: copies of the posting on other sites often name the employer's own site.
 - When the posting's Apply button leads to the same site's sign-in or registration page, the results say so ("The application link is behind sign-in") and that page is not offered as an application.
 - "Read the open page instead": the company is taken from "… at Company" in the page title before any element elsewhere on the page.
+
+
+### v0.5.22
+
+- Job Finder: "Report problem" button under the results. It saves a report file to Downloads with what the last search did: the job that was searched for, whether the Apply link was behind sign-in, every search and employer job list that was read, and the ranked results with their scores and reasons. Profile details and API keys are removed, as in the Apply tab's report. Nothing is searched again and no AI is asked.
+- Job Finder reads the company from "… at Company" in the page title when the page states it nowhere else, so no AI request is needed for that.

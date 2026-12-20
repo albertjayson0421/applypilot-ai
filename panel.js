@@ -7975,20 +7975,8 @@ $('testsearch').onclick = guard(async (signal) => {
 
 $('finderfilter').oninput = filterFinderResults;
 $('finderview').onchange = filterFinderResults;
-$('report').onclick = guard(async () => {
-  const t = await tab();
-  let frameId = 0,
-    scan = null;
-  if (target?.id === t.id && target?.url === t.url && fields.length) frameId = target.frameId || 0;
-  else {
-    try {
-      const found = await scanForm(t);
-      frameId = found.frameId || 0;
-      scan = found.result;
-    } catch (e) {
-      scan = { error: e.message, fields: [] };
-    }
-  }
+// Problem reports (Apply and Job Finder): personal details and keys that must not appear in a report file.
+async function reportWords() {
   const { profile = {}, settings = {}, searchConfig = {} } = await chrome.storage.local.get(['profile', 'settings', 'searchConfig']);
   const personalKey =
     /name|e-?mail|phone|mobile|address|street|zip|postal|linkedin|github|portfolio|website|url|birth|dob|ssn|social security|passport|national id|tax id/i;
@@ -8010,6 +7998,95 @@ $('report').onclick = guard(async () => {
   for (const a of answers) if (typeof a?.value === 'string' && a.value.trim().length >= 25) secrets.push(a.value.trim());
   for (const [k, v] of [...Object.entries(settings), ...Object.entries(searchConfig)])
     if (/key|token|secret/i.test(k) && typeof v === 'string' && v.length >= 6) keys.push(v);
+  return { secrets, keys };
+}
+function reportClean(report, secrets, keys) {
+  const words = [...new Set([...secrets, ...keys].map((s) => String(s || '').trim()).filter((s) => s.length >= 3))].sort(
+    (a, b) => b.length - a.length,
+  );
+  let json = JSON.stringify(report, null, 1)
+    .replace(/eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}/g, '[token]')
+    .replace(/([?&;](?:id_|access_|refresh_)?(?:token|jwt|session|sig|signature|secret|password|auth|code)=)[^&#;\s"'\\]+/gi, '$1[token]');
+  if (words.length)
+    json = json.replace(
+      new RegExp(
+        '(?<![A-Za-z0-9])(?:' +
+          words
+            .map((w) =>
+              JSON.stringify(w)
+                .slice(1, -1)
+                .replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+            )
+            .join('|') +
+          ')(?![A-Za-z0-9])',
+        'gi',
+      ),
+      '[redacted]',
+    );
+  return json;
+}
+function reportSave(name, json) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+  link.download = name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+}
+// Job Finder → "Report problem": what the last search did. Nothing is searched again and no AI is asked.
+$('finderreport').onclick = guard(async () => {
+  if (!finderReport) throw Error('Run a search first (Find original application URL), then click Report problem.');
+  const t = await tab();
+  const { secrets, keys } = await reportWords();
+  const report = {
+    report: 'ApplyPilot Job Finder report',
+    version: chrome.runtime.getManifest().version,
+    created: new Date().toISOString(),
+    browser: navigator.userAgent,
+    page: { url: t.url, title: t.title || '' },
+    overrides: { title: $('findertitle').value.trim(), company: $('findercompany').value.trim() },
+    caughtJob: caught ? { ...caught, description: String(caught.description || '').slice(0, 6000) } : null,
+    search: finderReport,
+    statusLog: reportLog.slice(-40),
+  };
+  const json = reportClean(report, secrets, keys);
+  const host = (() => {
+    try {
+      return new URL(t.url).hostname.replace(/[^a-z0-9.-]/gi, '');
+    } catch {
+      return 'page';
+    }
+  })();
+  const name = 'applypilot-finder-report-' + host + '-' + report.created.slice(0, 19).replace(/[:T]/g, '-') + '.json';
+  reportSave(name, json);
+  status(
+    'Job Finder report saved to Downloads: ' +
+      name +
+      ' (' +
+      Math.ceil(json.length / 1024) +
+      ' KB, ' +
+      (finderReport.results || []).length +
+      ' results, ' +
+      (finderReport.log || []).length +
+      ' diagnostic lines). Profile details and API keys are removed. Check the file before sharing.',
+  );
+});
+$('report').onclick = guard(async () => {
+  const t = await tab();
+  let frameId = 0,
+    scan = null;
+  if (target?.id === t.id && target?.url === t.url && fields.length) frameId = target.frameId || 0;
+  else {
+    try {
+      const found = await scanForm(t);
+      frameId = found.frameId || 0;
+      scan = found.result;
+    } catch (e) {
+      scan = { error: e.message, fields: [] };
+    }
+  }
+  const { secrets, keys } = await reportWords();
   let snapshot;
   try {
     snapshot = await run(t, snapshotForm, [secrets], frameId);
@@ -8073,28 +8150,7 @@ $('report').onclick = guard(async () => {
     statusLog: reportLog.slice(),
     snapshot,
   };
-  const words = [...new Set([...secrets, ...keys].map((s) => String(s || '').trim()).filter((s) => s.length >= 3))].sort(
-    (a, b) => b.length - a.length,
-  );
-  let json = JSON.stringify(report, null, 1)
-    .replace(/eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}/g, '[token]')
-    .replace(/([?&;](?:id_|access_|refresh_)?(?:token|jwt|session|sig|signature|secret|password|auth|code)=)[^&#;\s"'\\]+/gi, '$1[token]');
-  if (words.length)
-    json = json.replace(
-      new RegExp(
-        '(?<![A-Za-z0-9])(?:' +
-          words
-            .map((w) =>
-              JSON.stringify(w)
-                .slice(1, -1)
-                .replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
-            )
-            .join('|') +
-          ')(?![A-Za-z0-9])',
-        'gi',
-      ),
-      '[redacted]',
-    );
+  const json = reportClean(report, secrets, keys);
   const host = (() => {
     try {
       return new URL(report.page.frameUrl).hostname.replace(/[^a-z0-9.-]/gi, '');
@@ -8103,13 +8159,7 @@ $('report').onclick = guard(async () => {
     }
   })();
   const name = 'applypilot-report-' + host + '-' + report.created.slice(0, 19).replace(/[:T]/g, '-') + '.json';
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
-  link.download = name;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+  reportSave(name, json);
   status(
     'Problem report saved to Downloads: ' +
       name +
