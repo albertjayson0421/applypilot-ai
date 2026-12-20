@@ -4816,14 +4816,22 @@ async function apiConfig(settings) {
   if (!(await chrome.permissions.contains({ origins: [url.origin + '/*'] }))) throw Error('Save settings to grant API access');
   return { key, url };
 }
-async function modelRequest(
-  messages,
-  config,
-  model,
-  signal,
-  { timeout = 30000, tokens = 4096, stream = false, onText = null, onUsage = null, startTimeout = 60000, idleTimeout = 60000 } = {},
-) {
+async function modelRequest(messages, config, model, signal, opts = {}) {
+  const {
+    timeout = 30000,
+    tokens = 4096,
+    stream = false,
+    onText = null,
+    onUsage = null,
+    startTimeout = 60000,
+    idleTimeout = 60000,
+    plain = false,
+  } = opts;
   const { key, url } = config;
+  // Outside OpenRouter the model is asked not to think before answering (a reasoning model can spend the whole length limit on it).
+  // An endpoint that refuses the setting gets the same request without it, and is remembered.
+  const plainSet = (modelRequest.plain ??= new Set());
+  const quietThinking = url.hostname !== 'openrouter.ai' && !plain && !plainSet.has(url.href + '|' + model);
   signal.throwIfAborted();
   const controller = new AbortController();
   const cancel = () => controller.abort();
@@ -4852,6 +4860,7 @@ async function modelRequest(
         temperature: 0.2,
         max_tokens: tokens,
         ...(url.hostname === 'openrouter.ai' ? { reasoning: { effort: 'low', exclude: true } } : {}),
+        ...(quietThinking ? { chat_template_kwargs: { enable_thinking: false } } : {}),
         ...(stream ? { stream: true, stream_options: { include_usage: true } } : {}),
       }),
       signal: controller.signal,
@@ -4864,15 +4873,29 @@ async function modelRequest(
         'HTTP ' +
           r.status +
           ': ' +
-          String(j.error?.message || j.message || r.statusText || 'no reason given by the provider')
+          String(
+            j.error?.message ||
+              (typeof j.error === 'string' && j.error) ||
+              j.message ||
+              // RFC 7807 problem details (NVIDIA): the reason is in detail / title.
+              (typeof j.detail === 'string' && j.detail) ||
+              (typeof j.title === 'string' && j.title) ||
+              r.statusText ||
+              'no reason given by the provider',
+          )
             .replaceAll(key, '[redacted]')
             .slice(0, 250),
       );
       e.httpStatus = r.status;
       e.retryable = [408, 429, 500, 502, 503, 504].includes(r.status);
+      const again = { timeout, tokens, onUsage, startTimeout, idleTimeout };
       // An endpoint that does not know streaming: the same request the plain way.
       if (stream && [400, 422].includes(r.status) && /stream/i.test(e.message))
-        return await modelRequest(messages, config, model, signal, { timeout, tokens, onUsage });
+        return await modelRequest(messages, config, model, signal, { ...again, plain: !quietThinking });
+      if (quietThinking && [400, 422].includes(r.status)) {
+        plainSet.add(url.href + '|' + model);
+        return await modelRequest(messages, config, model, signal, { ...again, stream, onText, plain: true });
+      }
       throw e;
     }
     answered = true;
@@ -4896,7 +4919,8 @@ async function modelRequest(
         ended = false,
         tool = false,
         fault = null,
-        used = null;
+        used = null,
+        thought = 0;
       const line = (raw) => {
         if (!raw.startsWith('data:')) return;
         const data = raw.slice(5).trim();
@@ -4916,6 +4940,7 @@ async function modelRequest(
         const d = c.delta || {};
         if (d.tool_calls?.length) tool = true;
         const piece = typeof d.content === 'string' ? d.content : '';
+        for (const k of ['reasoning', 'reasoning_content']) if (typeof d[k] === 'string') thought += d[k].length;
         if (piece || d.reasoning || d.reasoning_content) arm(idleTimeout, 'the answer stopped arriving for ' + idleTimeout / 1000 + 's');
         if (piece) {
           text += piece;
@@ -4937,7 +4962,7 @@ async function modelRequest(
         choices: [
           {
             finish_reason: reason || (ended && text ? 'stop' : ''),
-            message: { content: reason || ended ? text : '', ...(tool ? { tool_calls: [{}] } : {}) },
+            message: { content: reason || ended ? text : '', thought, ...(tool ? { tool_calls: [{}] } : {}) },
           },
         ],
         error: fault,
@@ -4956,7 +4981,16 @@ async function modelRequest(
         .replace(/\s+/g, ' ')
         .trim()
         .slice(0, 200);
-      const e = Error('Provider returned incomplete answer (finish reason: ' + reason + ')' + (why ? ': ' + why : ''));
+      // Stopped at the length limit: how much was answer and how much was the model's own reasoning, for the problem report.
+      const m = j.choices?.[0]?.message || {};
+      const thought = Number.isFinite(m.thought)
+        ? m.thought
+        : [m.reasoning, m.reasoning_content].reduce((n, x) => n + (typeof x === 'string' ? x.length : 0), 0);
+      const size =
+        reason === 'length'
+          ? ' · answer text ' + (typeof value === 'string' ? value.length : 0) + ' characters, reasoning ' + thought + ' characters'
+          : '';
+      const e = Error('Provider returned incomplete answer (finish reason: ' + reason + ')' + (why ? ': ' + why : '') + size);
       e.incompatible = reason === 'tool_calls' || reason === 'function_call' || !!j.choices?.[0]?.message?.tool_calls?.length;
       e.retryable = reason === 'length' || (!e.incompatible && (reason === 'unknown' || reason === 'error'));
       if (Number.isInteger(fault.code) && fault.code >= 400 && fault.code < 600) e.httpStatus = fault.code;
@@ -5095,6 +5129,10 @@ async function ai(messages, settings, signal, options = {}) {
   if (freeOnly && config.url.hostname !== 'openrouter.ai') throw Error('Free-only mode requires OpenRouter');
   const scope = config.url.href + '|' + primary + '|' + alternate + '|' + freeOnly;
   const allowed = (id) => id && (!freeOnly || freeId(id));
+  // A provider that answers slowly (not OpenRouter): the answer is received as a stream, so the limit is on the answer starting
+  // and on pauses in it, not on the whole answer arriving within 30 seconds.
+  if (options.patient && !options.stream && config.url.hostname !== 'openrouter.ai')
+    options = { ...options, stream: true, timeout: Math.max(options.timeout || 0, 180000) };
   let candidates = [...new Set([preferredModels.get(scope), primary, alternate].filter(allowed))];
   let errors = [],
     last,
@@ -5140,7 +5178,9 @@ async function ai(messages, settings, signal, options = {}) {
       // The reason of every failed try goes to the problem report (not to the status line), so a report shows why a model was dropped.
       logStatus(tryNote(model, e));
       const incompatible = incompatibleError(e);
-      if (!incompatible && (!e.retryable || /length/.test(e.message))) {
+      // Free-only: a request one free model refuses as invalid or unknown says nothing about the next free model.
+      const modelFault = freeOnly && [400, 404, 410, 422].includes(e.httpStatus);
+      if (!incompatible && !modelFault && (!e.retryable || /length/.test(e.message))) {
         throw e;
       }
       if (incompatible) {
@@ -5198,7 +5238,7 @@ async function ai(messages, settings, signal, options = {}) {
 }
 $('testAI').onclick = guard(async (signal) => {
   const output = $('aiDiagnostics');
-  output.textContent = 'Checking saved connection…';
+  output.textContent = 'Checking saved connection (up to 60 seconds for each model)…';
   const { settings = {} } = await chrome.storage.local.get('settings');
   let config;
   try {
@@ -5220,12 +5260,18 @@ $('testAI').onclick = guard(async (signal) => {
     models.map(async ([label, model]) => {
       const start = performance.now();
       try {
-        await modelRequest([{ role: 'user', content: 'Reply with OK only.' }], config, model, signal, { timeout: 15000, tokens: 256 });
+        await modelRequest([{ role: 'user', content: 'Reply with OK only.' }], config, model, signal, { timeout: 60000, tokens: 256 });
         incompatibleModels.delete(config.url.href + '|' + model);
         return label + ' [' + model + ']: OK · ' + ((performance.now() - start) / 1000).toFixed(1) + 's';
       } catch (e) {
         if (incompatibleError(e)) incompatibleModels.add(config.url.href + '|' + model);
-        return label + ' [' + model + ']: ' + (signal.aborted ? 'Stopped' : e.message);
+        return (
+          label +
+          ' [' +
+          model +
+          ']: ' +
+          (signal.aborted ? 'Stopped' : e.message + ' · ' + ((performance.now() - start) / 1000).toFixed(1) + 's')
+        );
       }
     }),
   );
@@ -6538,7 +6584,7 @@ async function generate(auto = false, signal, retryOnly = false, autoRetried = f
       ],
       settings,
       signal,
-      { tokens: batch.length === 1 ? 4096 : Math.min(8192, 1500 * batch.length) },
+      { tokens: batch.length === 1 ? 4096 : Math.min(8192, 1500 * batch.length), patient: true },
     );
     signal.throwIfAborted();
     let parsed;

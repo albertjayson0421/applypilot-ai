@@ -560,3 +560,12 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 
 - Submit clicked but not confirmed by the website: the application is kept under Submitted applications, marked as not confirmed, with its job description URL, resume name and job title; the status shows the three lines. A later confirmation replaces the row.
 - Submit pressed again while the form is gone and the website has not confirmed yet (Teamtailor checks the browser first): the tab stays watched instead of "Scan form first", and nothing is clicked twice.
+
+### v0.5.13
+
+- Providers other than OpenRouter (NVIDIA and others): the model is asked not to think before answering, because a reasoning model could spend the whole length limit on it and never write the files. An endpoint that refuses the setting gets the same request without it.
+- A model that stops at the length limit: the problem report now says how much was answer text and how much was the model's own reasoning.
+- Free-only mode: a free model that refuses the request as invalid or unknown (HTTP 400, 404, 410, 422) no longer ends the round; the next free model is tried.
+- Connection test waits up to 60 seconds for each model and shows the time also when a model fails.
+- Generate answers on providers other than OpenRouter receives the answer as a stream: the limit is on the answer starting and on pauses in it, not on the whole answer arriving within 30 seconds. OpenRouter is unchanged.
+- The provider's own reason is shown for errors sent as problem details (NVIDIA: for example a retired model).
