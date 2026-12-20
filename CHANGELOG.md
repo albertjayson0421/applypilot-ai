@@ -555,3 +555,8 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - Free-only mode: a model that refuses at once (HTTP 429) no longer uses up one of three tries. Up to eight free models are tried; only tries that took long are still limited to three.
 - A model that accepted the request but did not start within a minute gets one wait of up to 3 minutes when no other model is left (resume and cover letter writing). Paid models: the two set models only, as before.
 - The upload card note after a failed tailoring is whole and short: how many tries, and each reason once.
+
+### v0.5.12
+
+- Submit clicked but not confirmed by the website: the application is kept under Submitted applications, marked as not confirmed, with its job description URL, resume name and job title; the status shows the three lines. A later confirmation replaces the row.
+- Submit pressed again while the form is gone and the website has not confirmed yet (Teamtailor checks the browser first): the tab stays watched instead of "Scan form first", and nothing is clicked twice.

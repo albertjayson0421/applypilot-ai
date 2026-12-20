@@ -5437,7 +5437,10 @@ function showSubmitted() {
       const r = document.createElement('span');
       r.textContent = 'Resume: ' + (x.resume || 'none attached by ApplyPilot');
       const w = document.createElement('span');
-      w.textContent = 'Submitted: ' + new Date(x.at).toLocaleString();
+      w.textContent = x.unconfirmed
+        ? 'Not confirmed by the website (Submit clicked ' + new Date(x.at).toLocaleString() + '): check it there'
+        : 'Submitted: ' + new Date(x.at).toLocaleString();
+      if (x.unconfirmed) d.classList.add('unconfirmed');
       const c = document.createElement('button');
       c.className = 'secondary';
       c.textContent = 'Copy';
@@ -5494,7 +5497,7 @@ async function submitDone(done, t, formUrl) {
     pageTitle: t.title,
   });
   await clearApplication();
-  submitted = [item, ...submitted].slice(0, 200);
+  submitted = [item, ...submitted.filter((x) => !(x.unconfirmed && x.url === item.url))].slice(0, 200);
   await chrome.storage.local.set({ submitted });
   showSubmitted();
   $('submitanyway').hidden = true;
@@ -5508,6 +5511,32 @@ async function submitDone(done, t, formUrl) {
       (item.url || 'not known') +
       '\nResume: ' +
       (item.resume || 'no resume file was attached by ApplyPilot'),
+  );
+}
+// Submit was clicked and the website has not confirmed: the application is kept in the list, marked as not confirmed, so its
+// job description URL, resume and job title are not lost. A later confirmation replaces the row. Returns the lines for the status.
+async function noteUnconfirmed(t, formUrl) {
+  const item = {
+    ...submittedItem({
+      jd: $('jd').value,
+      formUrl: formUrl || t.url,
+      resume: appliedResume,
+      title: jdTitle || tailored?.title,
+      pageTitle: t.title,
+    }),
+    unconfirmed: true,
+  };
+  submitted = [item, ...submitted.filter((x) => !(x.unconfirmed && x.url === item.url))].slice(0, 200);
+  await chrome.storage.local.set({ submitted });
+  showSubmitted();
+  return (
+    '\nJob title: ' +
+    (item.title || 'not known') +
+    '\nJob description URL: ' +
+    (item.url || 'not known') +
+    '\nResume: ' +
+    (item.resume || 'no resume file was attached by ApplyPilot') +
+    '\nKept under Submitted applications as not confirmed.'
   );
 }
 const SUBMIT_WATCH = 180000;
@@ -5546,6 +5575,18 @@ async function submitApplication(force) {
   if (earlier && Date.now() <= earlier.until && t.id === earlier.t.id) {
     const done = await earlier.check();
     if (done) return submitDone(done, earlier.t, earlier.formUrl);
+    // The form is gone but the website has not confirmed yet (it is still sending, or checking the browser): the watch goes on.
+    // Gone: another address or other questions, or the same address without a submit button any more.
+    const gone = !fields.length || !(await samePage(t)) || !(await run(t, submitPage, [false], target.frameId).catch(() => null))?.found;
+    if (gone) {
+      watchSubmit(earlier);
+      status(
+        'The form is no longer on the page and the website has not shown a confirmation yet. Nothing was clicked again.\nThis tab is still watched for ' +
+          Math.max(1, Math.ceil((earlier.until - Date.now()) / 60000)) +
+          ' more minute(s): when the website confirms, the application is recorded.',
+      );
+      return;
+    }
   }
   if (!fields.length || !(await samePage(t))) throw Error('Scan form first, then review the filled form before submitting.');
   const info = await run(t, submitPage, [false], target.frameId);
@@ -5647,7 +5688,10 @@ async function submitApplication(force) {
     status(
       r?.disabled
         ? 'The site\'s "' + info.label + '" button became disabled. Nothing was clicked.'
-        : 'Clicked "' + info.label + '". The page changed, so the result could not be read: check the website for the confirmation.',
+        : 'Clicked "' +
+            info.label +
+            '". The page changed, so the result could not be read: check the website for the confirmation.' +
+            (await noteUnconfirmed(t, target?.url)),
     );
     return;
   }
@@ -5672,7 +5716,10 @@ async function submitApplication(force) {
     },
   });
   const watching =
-    '\nThis tab is watched for ' + SUBMIT_WATCH / 60000 + ' more minutes: when the website confirms, the application is recorded.';
+    '\nThis tab is watched for ' +
+    SUBMIT_WATCH / 60000 +
+    ' more minutes: when the website confirms, the application is recorded.' +
+    (await noteUnconfirmed(t, target?.url));
   status(
     (r.still && (r.invalid || r.alert)
       ? 'Clicked "' +
