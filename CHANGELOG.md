@@ -610,3 +610,11 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - Job Finder: "Catch job details from this job description". Paste the job description into the new box (empty: the job description on the Apply tab is used) and the job title, company, location, workplace, employment type and salary are read from that text. A page that lists several jobs can no longer mix them up. Labelled lines ("Job title:", "Company:") and plain wording are read without AI; one short AI request is used only when the text does not label the title and company, and a value from the AI is kept only when the text itself contains it.
 - After that, "Find original application URL" and "Find job description URL" search for the caught job and do not read the open page (its links and its other jobs are ignored). "Clear caught job" goes back to reading the page.
 - The page reader is still there as "Read the open page instead", for a page that shows one job.
+
+
+### v0.5.21
+
+- Job Finder: a company name that can be written another way is searched and matched under both spellings: a digit for a word ("Code4AI" and "CodeForAI"), "&" and "and". A job board that spells the employer differently from the employer's own site no longer hides that site. One extra search is used only for such names.
+- When nothing convincing comes back, a sentence of the job description is searched once, in quotes, next to the broader search: copies of the posting on other sites often name the employer's own site.
+- When the posting's Apply button leads to the same site's sign-in or registration page, the results say so ("The application link is behind sign-in") and that page is not offered as an application.
+- "Read the open page instead": the company is taken from "… at Company" in the page title before any element elsewhere on the page.
