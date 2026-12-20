@@ -569,3 +569,10 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - Connection test waits up to 60 seconds for each model and shows the time also when a model fails.
 - Generate answers on providers other than OpenRouter receives the answer as a stream: the limit is on the answer starting and on pauses in it, not on the whole answer arriving within 30 seconds. OpenRouter is unchanged.
 - The provider's own reason is shown for errors sent as problem details (NVIDIA: for example a retired model).
+
+### v0.5.14
+
+- Submitted applications: when the site takes the resume and then rebuilds the form (a resume reader that fills the application, as on UKG), the resume name is still recorded. A file the site never showed is recorded with "(not confirmed)". When ApplyPilot attached nothing because the site already had a resume, that file is named with "(already on the site)" instead of "none attached by ApplyPilot".
+- A file name shown under a "Documents" or "Attachments" heading counts as the site showing the attached file.
+- Contact boxes the site filled before ApplyPilot (address, address line 2, city, postal code, email, phone) are checked against the Profile. A value the Profile does not have is marked Needs attention with what the site put there; when the Profile has its own value, it is offered for approval. An address line 2 without a number (a job title, for example) is flagged also when the Profile has no address.
+- Boxes with a short character limit: the model is told the exact limit. A draft that is still too long is asked for once more; if it is still too long, the card says so and stays empty.

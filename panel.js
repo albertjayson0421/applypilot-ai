@@ -3321,7 +3321,7 @@ async function pageAgent(mode, ...agentArgs) {
           if (root.matches('body,html,form')) break;
           const context = [root.innerText?.slice(0, 700), root.getAttribute('aria-label'), root.getAttribute('data-ui')].join(' ');
           if (
-            /\b(resume|résumé|cv|attachment|uploaded|remove file|delete file|download file)\b/i.test(context) ||
+            /\b(resume|résumé|cv|attachments?|documents?|uploaded|remove file|delete file|download file)\b/i.test(context) ||
             root.querySelector('input[type=file]')
           )
             return true;
@@ -4301,6 +4301,78 @@ function countryDefault(f, info) {
   return {
     value,
     note: 'The site pre-selected "' + cur.slice(0, 60) + '", but your Profile says "' + want + '". Tick Approve for filling to replace it.',
+  };
+}
+// A contact box the site filled before ApplyPilot (its resume reader, a profile saved on the site) with something the Profile does not say.
+// Returns the Profile's own value to put instead when it has one, and a note; null when the box agrees with the Profile or cannot be checked.
+function contactMismatch(f, info) {
+  if (!f.existing || f.manual || f.options.length || !['text', 'email', 'tel', 'textarea'].includes(f.type)) return null;
+  const cur = String(f.existingValue || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cur) return null;
+  const q = screenKey(f.question);
+  const street = ['address', 'street address', 'street', 'home address', 'mailing address', 'address line 1'];
+  const topics = [
+    {
+      q: /^(?:street |home |mailing )?address(?: line)? ?2$|^(?:apartment|apt|suite|unit)\b/,
+      own: ['address line 2', 'address 2', 'apartment', 'suite'],
+      also: street,
+      unit: true,
+    },
+    { q: /^(?:street |home |mailing )?address(?: line)?(?: ?1)?$|^street$/, own: street, also: [] },
+    { q: /^(?:city|town|city ?\/ ?town)$/, own: ['city'], also: ['current location', 'location', ...street] },
+    {
+      q: /^(?:zip|postal|post)(?: ?code)?$|^zip ?\/ ?postal(?: code)?$|^postal ?\/ ?zip(?: code)?$/,
+      own: ['zip', 'zip code', 'postal code', 'postcode'],
+      also: street,
+    },
+    { q: /^e-?mail(?: address)?$/, own: ['email', 'email address', 'e-mail'], also: [], email: true },
+    {
+      q: /^(?:phone|mobile|cell|telephone)(?: number| phone)?$|^(?:mobile|cell) phone(?: number)?$/,
+      own: ['phone', 'phone number', 'mobile', 'mobile number', 'cell', 'telephone'],
+      also: [],
+      phone: true,
+    },
+  ];
+  const t = topics.find((x) => x.q.test(q));
+  if (!t) return null;
+  const lines = profileLines(info),
+    own = [...new Set(lines.filter((l) => t.own.includes(l.key)).map((l) => l.value))],
+    all = [...own, ...lines.filter((l) => t.also.includes(l.key)).map((l) => l.value)];
+  const loose = (x) =>
+    String(x || '')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, '');
+  const digits = (x) => String(x || '').replace(/\D+/g, '');
+  const agrees = (v) =>
+    t.phone
+      ? digits(cur).length >= 7 && digits(v).length >= 7 && (digits(v).endsWith(digits(cur).slice(-7)) || digits(cur).endsWith(digits(v)))
+      : t.email
+        ? cur.toLowerCase() === v.toLowerCase()
+        : !!loose(cur) && (loose(v).includes(loose(cur)) || loose(cur).includes(loose(v)));
+  if (all.length ? all.some(agrees) : !(t.unit && !/\d/.test(cur))) return null;
+  const shown = '"' + cur.slice(0, 80) + '"';
+  const value = own.length === 1 && (!f.maxLength || own[0].length <= f.maxLength) ? own[0] : '';
+  if (value)
+    return {
+      value,
+      note:
+        'The site filled ' +
+        shown +
+        ' here (perhaps read from your resume), but your Profile says "' +
+        value +
+        '". Check it: tick Approve for filling to put the Profile value in.',
+    };
+  return {
+    value: '',
+    note: all.length
+      ? 'The site filled ' +
+        shown +
+        ' here (perhaps read from your resume), and it is not in your Profile. Check it, and change or clear it on the site if it is wrong.'
+      : 'The site filled ' +
+        shown +
+        ' here (perhaps read from your resume), and it does not look like an apartment or suite. Check it, and clear it on the site if it is wrong.',
   };
 }
 function availabilityDate(f, info) {
@@ -5445,6 +5517,15 @@ async function clearApplication() {
   appliedResume = '';
   render();
 }
+// The resume to record for this application: the one ApplyPilot attached, else the resume the site already had when it was scanned.
+function recordedResume() {
+  if (appliedResume) return appliedResume;
+  const f = fields.find(
+    (f) =>
+      f.type === 'file' && f.existing && f.existingValue && !f.media && !/cover letter|portfolio|transcript|certificate/i.test(f.question),
+  );
+  return f ? f.existingValue + ' (already on the site)' : '';
+}
 // One submitted application: job description URL, resume name, job title. A job description read with "Scan job description" starts with the page title and its address.
 function submittedItem({ jd, formUrl, resume, title, pageTitle }) {
   const lines = String(jd || '')
@@ -5537,7 +5618,7 @@ async function submitDone(done, t, formUrl) {
   const item = submittedItem({
     jd: $('jd').value,
     formUrl: formUrl || t.url,
-    resume: appliedResume,
+    resume: recordedResume(),
     // The heading of the job posting is the job title; the title the model wrote on the resume is only the fallback.
     title: jdTitle || tailored?.title,
     pageTitle: t.title,
@@ -5566,7 +5647,7 @@ async function noteUnconfirmed(t, formUrl) {
     ...submittedItem({
       jd: $('jd').value,
       formUrl: formUrl || t.url,
-      resume: appliedResume,
+      resume: recordedResume(),
       title: jdTitle || tailored?.title,
       pageTitle: t.title,
     }),
@@ -6393,7 +6474,12 @@ function normalizeAnswer(a, f) {
         : String(a.note || ''),
     };
   }
-  if (f.maxLength && v.length > f.maxLength) return { note: 'Draft exceeds field limit; shorten before entering.', value: '' };
+  if (f.maxLength && v.length > f.maxLength)
+    return {
+      note: 'Draft exceeds field limit (' + v.length + ' characters, the box takes ' + f.maxLength + '); shorten before entering.',
+      value: '',
+      tooLong: true,
+    };
   return { value: v, note: String(a.note || (!v ? 'Please confirm or enter the answer manually.' : '')) };
 }
 async function generate(auto = false, signal, retryOnly = false, autoRetried = false) {
@@ -6436,6 +6522,11 @@ async function generate(auto = false, signal, retryOnly = false, autoRetried = f
           userEdited: true,
           approved: !!(auto || settings.autoApprove),
         };
+      }
+      const cm = answers[i]?.userEdited ? null : contactMismatch(f, profile.info || '');
+      if (cm) {
+        changes.set(i, 'attention');
+        return { value: cm.value, note: cm.note, replaceNote: cm.note, verified: !!cm.value, userEdited: true, approved: false };
       }
     }
     const raw = $('answer' + i)?.value;
@@ -6542,6 +6633,8 @@ async function generate(auto = false, signal, retryOnly = false, autoRetried = f
     }
   }
   if (group.length) batches.push(group);
+  // Answers whose draft was longer than the box takes: asked again once, with the limit spelled out.
+  const shortened = new Set();
   async function processBatch(batch) {
     const payload = batch.map(({ f, i }) => ({
       id: String(i),
@@ -6549,6 +6642,16 @@ async function generate(auto = false, signal, retryOnly = false, autoRetried = f
       type: f.type,
       options: f.options.length > 200 ? [] : f.options,
       maxLength: f.maxLength,
+      ...(f.maxLength && f.maxLength <= 300 && !f.options.length
+        ? {
+            lengthLimit:
+              (shortened.has(i) ? 'Your previous answer was too long. ' : '') +
+              'The answer must be at most ' +
+              f.maxLength +
+              ' characters, counting spaces and punctuation.' +
+              (f.maxLength <= 80 ? ' Use a short phrase, not a sentence.' : ''),
+          }
+        : {}),
       ...(f.range ? { type: 'number', min: f.range.min, max: f.range.max, step: f.range.step, format: 'one number, digits only' } : {}),
       ...(f.type === 'number' && !f.range ? { format: 'one number, digits only' } : {}),
       ...(f.datePicker || f.type === 'date' ? { dateFormat: f.dateFormat || 'YYYY-MM-DD' } : {}),
@@ -6622,6 +6725,26 @@ async function generate(auto = false, signal, retryOnly = false, autoRetried = f
         if (halt || signal.aborted) break;
         await processBatch([item]);
       }
+    }
+    const long = batch.filter(({ i }) => answers[i]?.tooLong && !shortened.has(i));
+    if (long.length && !halt && !signal.aborted) {
+      const first = new Map(long.map(({ i }) => [i, answers[i]]));
+      long.forEach(({ i }) => {
+        shortened.add(i);
+        changes.set(i, 'pending');
+      });
+      try {
+        await processBatch(long);
+      } catch (e) {
+        if (signal.aborted) throw e;
+      }
+      for (const { f, i } of long) {
+        if (changes.get(i) === 'pending') changes.set(i, 'attention');
+        if (answers[i]?.tooLong && answers[i] !== first.get(i))
+          answers[i].note =
+            'The draft was longer than the ' + f.maxLength + '-character limit, also when asked again. Enter a shorter answer yourself.';
+      }
+      render();
     }
   }
   async function worker() {
@@ -6844,7 +6967,16 @@ async function fill(verifiedOnly = false, signal) {
         box.querySelector('.change-marker')?.remove();
         changeSummary();
       }
+    } else if (a.attachment && !a.cover && /^Resume attachment (?:no longer visible|not confirmed)/.test(results[j])) {
+      // The file was given to the site, which then rebuilt the form (a resume reader that fills the application, for example).
+      // "No longer visible": the site showed the file for a moment; "not confirmed": it never did.
+      const name = tailorSavedNames.get(a.attachment.name + '|' + a.attachment.size + '|' + a.attachment.lastModified) || a.attachment.name;
+      if (!appliedResume || / \((?:not confirmed|already on the site)\)$/.test(appliedResume))
+        appliedResume = /^Resume attachment no longer visible/.test(results[j]) ? name : name + ' (not confirmed)';
+      $('answer' + a.i).closest('.field').dataset.problem = '1';
     } else if (results[j] === 'Skipped existing file') {
+      if (a.attachment && !a.cover && !appliedResume && fields[a.i].existingValue)
+        appliedResume = fields[a.i].existingValue + ' (already on the site)';
       fields[a.i].existing = true;
       if (answers[a.i]) answers[a.i].approved = false;
       $('approve' + a.i).checked = false;
