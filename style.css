@@ -11,6 +11,10 @@ small{color:var(--muted);font-size:11px;line-height:1.45}
 h1{font-size:17px;line-height:1.15;margin:0;letter-spacing:-.01em}h1 span{color:var(--primary)}
 h2{font-size:16px;margin:0 0 6px;letter-spacing:-.01em}
 h3{font-size:11px;margin:0 0 10px;color:var(--muted);text-transform:uppercase;letter-spacing:.07em;font-weight:700}
+/* A heading in the middle of a panel (Profile: Resume attachment, Cover letter attachment, Tailored…) starts a new group. */
+h3:not(:first-child){margin-top:20px}
+/* The help under a button starts on its own line, not wrapped around a narrow button. */
+button+small{display:block;margin-top:6px}
 p{margin:6px 0}
 .note{color:var(--muted);font-size:11px;margin:4px 0}
 

@@ -586,3 +586,7 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 ### v0.5.16
 
 - Scan form and Generate answers take the full width of the panel again. Each sits alone in a two-column button row (the resume step is between them), so each filled only the left half. A button alone in its row, or the only one not hidden, now takes the whole row.
+
+### v0.5.17
+
+- Profile: the headings Resume attachment, Cover letter attachment and Tailored resume and cover letter have space above them instead of touching the text before. The help under the Remove saved resume, Remove saved cover letter and Remove prompt file buttons starts on its own line instead of wrapping around the button.
