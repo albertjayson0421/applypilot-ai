@@ -2463,30 +2463,49 @@ async function pageAgent(mode, ...agentArgs) {
     const resumeAttached = out.some(
       (f) => f.type === 'file' && f.existing && !f.media && !/cover letter|portfolio|transcript|certificate/i.test(f.question),
     );
-    // An upload box that is not named after a document but whose own section says the site fills the application from the file is the site's resume import.
+    // An upload box whose own section says the site fills the application from the file is the site's resume import. A box named
+    // after the resume counts too (UKG: "Upload Resume" under "You can use a resume to fill out your application faster"); one named
+    // after another document does not.
     for (const f of out) {
       if (
         f.type !== 'file' ||
         f.media ||
-        /resumes?|résumés?|\bcvs?\b|curriculum vitae|cover letter|portfolio|certificat|transcript|photo|image|picture|avatar|diploma|passport|licen[sc]e/i.test(
-          f.question,
-        )
+        /cover letter|portfolio|certificat|transcript|photo|image|picture|avatar|diploma|passport|licen[sc]e/i.test(f.question) ||
+        // A required resume upload is the form's own Resume field, also when the site reads it (Rippling: "The résumé will be parsed").
+        (f.required && /resumes?|résumés?|\bcvs?\b|curriculum vitae/i.test(f.question))
       )
         continue;
       const e = document.querySelector('[data-applypilot="' + f.id + '-0"]');
       if (e?.type !== 'file' || (e.accept && !/pdf|docx?|\*\/\*|application\//i.test(e.accept))) continue;
-      for (let r = e.parentElement, d = 0; r && d < 8 && !r.matches('form,body,html'); r = r.parentElement, d++) {
+      for (let r = e.parentElement, d = 0; r && d < 10 && !r.matches('body,html'); r = r.parentElement, d++) {
+        // A small upload form of its own is passed; the application form (other boxes in it) ends the search.
+        if (r.querySelectorAll('input[type=file]').length !== 1 || r.querySelector('input:not([type=file]):not([type=hidden]),textarea'))
+          break;
+        // A list next to the upload may only pick one of the files already saved on the site.
         if (
-          r.querySelectorAll('input[type=file]').length !== 1 ||
-          r.querySelector('input:not([type=file]):not([type=hidden]),textarea,select')
+          [...r.querySelectorAll('select')].some(
+            (s) =>
+              ![...s.options].every(
+                (o) => !o.text.trim() || /^(?:choose|select)\b/i.test(o.text.trim()) || /\.(?:pdf|docx?|rtf|odt|txt)$/i.test(o.text.trim()),
+              ),
+          )
         )
           break;
-        const text = String(r.innerText || r.textContent || '')
+        if ((r.textContent || '').length > 4000) break;
+        const c = r.cloneNode(true);
+        for (const x of c.querySelectorAll(
+          'select,script,style,[hidden],[data-ap-hidden],[style*="display: none"],[style*="display:none"]',
+        ))
+          x.remove();
+        const text = String(r.innerText !== undefined && !r.querySelector('select') ? r.innerText : c.textContent)
           .replace(/\s+/g, ' ')
           .trim();
         if (text.length > 600) break;
         if (
           /\b(?:auto-?\s?complet|auto-?\s?fill|pre-?\s?fill|pre-?\s?populat|populat|import|pars)\w*\b[^.!?]{0,80}\b(?:application|profile|form|details|information|fields)\b/i.test(
+            text,
+          ) ||
+          /\b(?:use|upload|add)\b[^.!?]{0,40}\b(?:resumes?|résumés?|cvs?)\b[^.!?]{0,40}\bto\s+(?:auto-?\s?)?(?:fill|complete|populate|pre-?\s?fill)\b[^.!?]{0,40}\b(?:application|profile|form|details|information|fields)\b/i.test(
             text,
           )
         ) {
@@ -4610,13 +4629,15 @@ function render() {
               ? 'A file is already attached on the site and is kept.'
               : tailoredFor(f)
                 ? ''
-                : attachmentFor(f)
-                  ? 'Saved ' + (isCoverField(f) ? 'cover letter' : 'resume') + ' attachment; approve to fill.'
-                  : isCoverField(f)
-                    ? 'Attach file manually or save a cover letter file in Profile.'
-                    : isResumeField(f)
-                      ? 'Attach file manually or save a resume in Profile.'
-                      : 'Attach this file on the site yourself. ApplyPilot only attaches your resume and cover letter.'
+                : attachmentFor(f) && f.question.startsWith('Resume import — ')
+                  ? 'The site reads this resume and fills the application from it, which can change boxes already filled. Approve to use it: your other approved answers are filled after the site has finished.'
+                  : attachmentFor(f)
+                    ? 'Saved ' + (isCoverField(f) ? 'cover letter' : 'resume') + ' attachment; approve to fill.'
+                    : isCoverField(f)
+                      ? 'Attach file manually or save a cover letter file in Profile.'
+                      : isResumeField(f)
+                        ? 'Attach file manually or save a resume in Profile.'
+                        : 'Attach this file on the site yourself. ApplyPilot only attaches your resume and cover letter.'
           : confirmable(f)
             ? groupDraftable(f)
               ? 'Review suggested choices and individually approve.'

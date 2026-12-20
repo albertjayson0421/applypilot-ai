@@ -576,3 +576,9 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - A file name shown under a "Documents" or "Attachments" heading counts as the site showing the attached file.
 - Contact boxes the site filled before ApplyPilot (address, address line 2, city, postal code, email, phone) are checked against the Profile. A value the Profile does not have is marked Needs attention with what the site put there; when the Profile has its own value, it is offered for approval. An address line 2 without a number (a job title, for example) is flagged also when the Profile has no address.
 - Boxes with a short character limit: the model is told the exact limit. A draft that is still too long is asked for once more; if it is still too long, the card says so and stays empty.
+
+### v0.5.15
+
+- An optional resume upload whose own section says the site fills the application from the file (UKG: "You can use a resume to fill out your application faster") is the site's resume import, also when the box is named "Upload Resume". It is no longer approved by itself: the card says that the site rewrites the form from the file, and when you approve it, it runs first and your other approved answers are filled after the site has finished. A required resume upload stays the form's Resume field (Rippling).
+- The search for that text passes a small upload form of its own and a list that only picks files already saved on the site.
+- Zoho Recruit's "Autofill Application" upload is now recognised as the resume import as well (it was already left for you to approve).
