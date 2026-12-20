@@ -39,6 +39,8 @@ button.danger:hover:not(:disabled){background:color-mix(in srgb,var(--danger) 12
 .wide{width:100%;margin-left:0;margin-right:0}
 .btn-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:6px 0}
 .btn-row>button{margin:0;width:100%;min-width:0}
+/* A button alone in its row (or the only one not hidden) takes the whole row, not half of it. */
+.btn-row:not(:has(>button:not([hidden])~button:not([hidden])))>button{grid-column:1/-1}
 .btn-stack{display:grid;gap:6px}.btn-stack>button{margin:0;width:100%}.btn-stack:not(:has(>button:not([hidden]))){display:none}
 .btn-stack>button:not([hidden]){margin-bottom:6px}
 .report-row{margin-top:12px;padding-top:10px;border-top:1px dashed var(--line)}

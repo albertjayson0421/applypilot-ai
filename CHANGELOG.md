@@ -582,3 +582,7 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - An optional resume upload whose own section says the site fills the application from the file (UKG: "You can use a resume to fill out your application faster") is the site's resume import, also when the box is named "Upload Resume". It is no longer approved by itself: the card says that the site rewrites the form from the file, and when you approve it, it runs first and your other approved answers are filled after the site has finished. A required resume upload stays the form's Resume field (Rippling).
 - The search for that text passes a small upload form of its own and a list that only picks files already saved on the site.
 - Zoho Recruit's "Autofill Application" upload is now recognised as the resume import as well (it was already left for you to approve).
+
+### v0.5.16
+
+- Scan form and Generate answers take the full width of the panel again. Each sits alone in a two-column button row (the resume step is between them), so each filled only the left half. A button alone in its row, or the only one not hidden, now takes the whole row.
