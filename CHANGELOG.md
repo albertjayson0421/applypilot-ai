@@ -637,3 +637,9 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 ### v0.5.24
 
 - Job Finder: "Clear all" button under the results. It empties the job description box, the caught job, the title and company overrides, the filter and the results, and forgets the last search (so "Report problem" asks for a new search). Saved settings, keys, the profile and the Apply tab are not touched.
+
+
+### v0.5.25
+
+- Job Finder no longer shows a job board's own Apply link (same site as the posting, such as board.com/jobs/<job>/apply) as the application URL. Such a link passes through the board, and Chrome does not let the panel read where it lands. The search now runs, the employer's own job list is read, and the board's link stays in the results marked as passing through the board. On the employer's own site or an application system the Apply link is shown at once, as before.
+- The Job Finder report records the direct-link case: which link was shown without searching.
