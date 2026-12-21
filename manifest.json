@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ApplyPilot AI",
-  "version": "0.5.33",
+  "version": "0.5.34",
   "permissions": [
     "activeTab",
     "scripting",

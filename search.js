@@ -112,7 +112,10 @@ async function searchJob(mode,signal,deep=false){
  if(mode==='application'){status("Checking the employer's own job list…");
   const like=slug=>{const a=finderSlug(job.company),b=slug.replace(/[^a-z0-9]/g,'');return a.length>=3&&b.length>=3&&(a.includes(b)||b.includes(a));};
   const refs=new Map();for(const r of finderBoardRefs([page.url,...(page.links||[]).map(l=>l.url),...(ev.links||[]).map(l=>l.url)],''))refs.set(r.sys+':'+r.slug,{...r,trusted:true});
-  for(const r of finderBoardRefs([...pool.values()].map(x=>x.url),job.company)){const k=r.sys+':'+r.slug;if(!refs.has(k)&&(!r.known||like(r.slug)))refs.set(k,{...r,trusted:r.known});}
+  // A job list seen in the search results is read when its name is like the company's, or when the title of that result names the company ("… - Shore360 | Career Page" for the list "jobs360").
+  const named=x=>{const c=finderCompany(job.company);return c.length>=3&&(' '+finderNorm(x.title)+' ').includes(' '+c+' ');};
+  for(const x of pool.values())for(const r of finderBoardRefs([x.url],'')){const k=r.sys+':'+r.slug;if(!refs.has(k)&&(like(r.slug)||named(x)))refs.set(k,{...r,trusted:true});}
+  for(const r of finderBoardRefs([],job.company)){const k=r.sys+':'+r.slug;if(!refs.has(k))refs.set(k,{...r,trusted:false});}
   let found=0;
   await researchParallel([...refs.values()].slice(0,18),8,async ref=>{try{const list=await finderBoardJobs(ref,job.title,signal),hits=finderBoardMatches(job,list);if(!hits.length&&!ref.known)return;
     log("Employer's job list ("+ref.sys+': '+ref.slug+(ref.known?'':', name guessed from the company')+') — '+list.length+' open jobs, '+hits.length+' with this title');
@@ -220,14 +223,16 @@ function finderBoardRefs(urls,company){
   else if(h==='apply.workable.com')add('workable',seg[0],true);
   else if(/^(?:jobs|careers)\.smartrecruiters\.com$/.test(h))add('smartrecruiters',seg[0]==='oneclick-ui'?seg[2]:seg[0],true);
   else if(/^[a-z0-9-]+\.recruitee\.com$/.test(h))add('recruitee',h.split('.')[0],true);
-  else if(h==='careers-page.com')add('careerspage',seg[0],true);}
+  else if(h==='careers-page.com')add('careerspage',seg[0],true);
+  else if(/^[a-z0-9-]+\.careers-page\.com$/.test(h))add('careerssite',h.split('.')[0],true);}
  const words=finderCompany(company).split(' ').filter(Boolean),guesses=[...new Set([words.join(''),words.join('-')])].filter(s=>s.length>=3);
- for(const g of guesses)for(const sys of ['greenhouse','lever','ashby','workable','smartrecruiters','recruitee','careerspage'])add(sys,g,false);
+ for(const g of guesses)for(const sys of ['greenhouse','lever','ashby','workable','smartrecruiters','recruitee','careerspage','careerssite'])add(sys,g,false);
  return [...out.values()].sort((a,b)=>Number(b.known)-Number(a.known));
 }
 // The open jobs of one employer board: [{title,url,location}]. Throws when the board does not exist or cannot be read.
 async function finderBoardJobs(ref,title,signal){
  const s=encodeURIComponent(ref.slug),get=async url=>{const r=await fetch(url,{headers:{Accept:'application/json'},signal:AbortSignal.any([signal||new AbortController().signal,AbortSignal.timeout(8000)])});if(!r.ok)throw Error('HTTP '+r.status);return r.json();};
+ const page=async url=>{const r=await fetch(url,{headers:{Accept:'text/html'},signal:AbortSignal.any([signal||new AbortController().signal,AbortSignal.timeout(8000)])});if(!r.ok)throw Error('HTTP '+r.status);return r.text();};
  const str=v=>typeof v==='string'?v:'';let list=[];
  if(ref.sys==='greenhouse')list=((await get('https://boards-api.greenhouse.io/v1/boards/'+s+'/jobs')).jobs||[]).map(j=>({title:j.title,url:j.absolute_url,location:str(j.location?.name)}));
  else if(ref.sys==='lever'){const j=await get('https://api.'+(ref.eu?'eu.':'')+'lever.co/v0/postings/'+s+'?mode=json');list=(Array.isArray(j)?j:[]).map(x=>({title:x.text,url:x.hostedUrl,location:str(x.categories?.location)}));}
@@ -236,6 +241,11 @@ async function finderBoardJobs(ref,title,signal){
  else if(ref.sys==='smartrecruiters'){const q=finderTitleWords(title).filter(w=>!FINDER_SENIORITY.test(w)).slice(0,4).join(' ');const j=await get('https://api.smartrecruiters.com/v1/companies/'+s+'/postings?limit=100'+(q?'&q='+encodeURIComponent(q):''));list=(j.content||[]).map(x=>({title:x.name,url:'https://jobs.smartrecruiters.com/'+encodeURIComponent(x.company?.identifier||ref.slug)+'/'+encodeURIComponent(x.id),location:str(x.location?.fullLocation)||[x.location?.city,x.location?.country].filter(Boolean).join(', ')}));if(!j.totalFound&&!ref.known)throw Error('no such company');}
  else if(ref.sys==='recruitee')list=((await get('https://'+ref.slug+'.recruitee.com/api/offers/')).offers||[]).filter(x=>!x.status||x.status==='published').map(x=>({title:x.title,url:x.careers_url,location:str(x.location)}));
  else if(ref.sys==='careerspage')for(let p=1;p<=5;p++){const j=await get('https://www.careers-page.com/api/v1.0/c/'+s+'/jobs/?page_size=100&page='+p);for(const x of j.results||[])if(/^[A-Za-z0-9]{4,20}$/.test(x.hash||''))list.push({title:x.position_name,url:'https://www.careers-page.com/'+s+'/job/'+x.hash,location:str(x.location_display)||[x.city,x.country].filter(Boolean).join(', ')});if(!j.next)break;}
+ // An employer's own careers-page.com site (name.careers-page.com) has no job feed: its job search is asked for the first words of the title (two requests at most), and the job links of the answer are read.
+ else if(ref.sys==='careerssite'){const words=finderTitleWords(title).filter(w=>!FINDER_SENIORITY.test(w)),base='https://'+ref.slug+'.careers-page.com',seen=new Set(),plain=v=>String(v||'').replace(/&quot;/g,'"').replace(/&#0?39;|&apos;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&'),attr=(tag,name)=>plain((tag.match(new RegExp('\\b'+name+'="([^"]*)"'))||[])[1]);
+  for(const q of words.length?[...new Set([words.slice(0,2).join(' '),words[0]])]:['']){const html=await page(base+'/'+(q?'?search='+encodeURIComponent(q):''));
+   for(const m of html.matchAll(/<a\b[^>]*\bhref="\/jobs\/([0-9a-f-]{36})"[^>]*>/gi)){const t=attr(m[0],'data-job-title');if(!t||seen.has(m[1]))continue;seen.add(m[1]);list.push({title:t,url:base+'/jobs/'+m[1],location:[attr(m[0],'data-job-city'),attr(m[0],'data-job-country')].filter(Boolean).join(', ')});}
+   if(list.length)break;}}
  return list.filter(x=>typeof x.title==='string'&&safeSearchURL(x.url)).map(x=>({title:x.title.trim().slice(0,300),url:safeSearchURL(x.url),location:String(x.location||'').slice(0,120)}));
 }
 // Jobs on one list that are the wanted job: the same title (seniority included); with several, the ones in the wanted place come first.
