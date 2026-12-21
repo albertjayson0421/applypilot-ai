@@ -15,6 +15,7 @@ h3{font-size:11px;margin:0 0 10px;color:var(--muted);text-transform:uppercase;le
 h3:not(:first-child){margin-top:20px}
 /* The help under a button starts on its own line, not wrapped around a narrow button. */
 button+small{display:block;margin-top:6px}
+.btn-row+small{display:block;margin-top:6px}
 p{margin:6px 0}
 .note{color:var(--muted);font-size:11px;margin:4px 0}
 

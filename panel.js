@@ -111,6 +111,17 @@ function openAttachment(att) {
   const bytes = Uint8Array.from(atob(att.base64), (c) => c.charCodeAt(0));
   chrome.tabs.create({ url: URL.createObjectURL(new Blob([bytes], { type: att.type })) });
 }
+// Profile → View buttons: the saved file or text opens in a new tab, read from this computer only. Chrome shows a PDF itself and
+// downloads a format it cannot show (.doc, .docx). A button is there only when there is something to view.
+function openText(text) {
+  chrome.tabs.create({ url: URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' })) });
+}
+function syncViews() {
+  $('viewResume').hidden = !resumeAttachment;
+  $('viewCover').hidden = !coverAttachment;
+  $('viewTailor').hidden = !tailorConfig.prompt;
+  $('viewResumeText').hidden = !$('resume').value.trim();
+}
 function showTailor(message = '', state = '') {
   const el = $('tailorStatus'),
     p = tailorConfig.prompt;
@@ -119,6 +130,7 @@ function showTailor(message = '', state = '') {
   $('tailorDetails').textContent = p
     ? p.name + ' · ' + Math.ceil(p.text.length / 1024) + ' KB · ' + (tailorConfig.on ? 'Tailoring is on' : 'Tailoring is off')
     : '';
+  syncViews();
 }
 // Forgets the confirmed files and facts of this application. Called only after a successful submission, Clear All, or clearing the job description.
 async function clearTailorSession() {
@@ -339,6 +351,7 @@ function showCover(message = '', state = '') {
   $('coverFileDetails').textContent = coverAttachment
     ? coverAttachment.name + ' · ' + Math.ceil(coverAttachment.size / 1024) + ' KB · Ready for autofill'
     : '';
+  syncViews();
 }
 function showResume(message = '', state = '') {
   const el = $('resumeFileStatus');
@@ -347,6 +360,7 @@ function showResume(message = '', state = '') {
   $('resumeFileDetails').textContent = resumeAttachment
     ? resumeAttachment.name + ' · ' + Math.ceil(resumeAttachment.size / 1024) + ' KB · Ready for autofill'
     : '';
+  syncViews();
 }
 
 function changeSummary() {
@@ -7420,10 +7434,16 @@ async function saveProfile() {
   status('Profile saved automatically');
 }
 autosave(['info', 'resume'], saveProfile);
+$('resume').addEventListener('input', syncViews);
+$('viewResume').onclick = () => resumeAttachment && openAttachment(resumeAttachment);
+$('viewCover').onclick = () => coverAttachment && openAttachment(coverAttachment);
+$('viewTailor').onclick = () => tailorConfig.prompt && openText(tailorConfig.prompt.text);
+$('viewResumeText').onclick = () => $('resume').value.trim() && openText($('resume').value);
 $('upload').onchange = async () => {
   const f = $('upload').files[0];
   if (!f) return;
   $('resume').value = await f.text();
+  syncViews();
   await saveProfile();
 };
 async function saveSettings(quiet = false) {
@@ -7532,6 +7552,7 @@ document.querySelectorAll('[data-page]').forEach(
   $('theme').value = settings.theme || 'dark';
   document.documentElement.dataset.theme = $('theme').value;
   formsLoaded = true;
+  syncViews();
 })();
 
 $('smartLearning').onchange = () => {

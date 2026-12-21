@@ -671,3 +671,8 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - Profile and Settings have no Save buttons. Personal information and resume text are saved as you type (and after a resume text import); every setting, the theme and the Tavily key and consent are saved as you type or tick a box. Typing is saved a third of a second after the last key, and at once when the field is left or the panel is hidden. The status line confirms each save.
 - Chrome shows its site-access prompt only after a click or key press. When it cannot be shown while a setting is saved, the setting is still saved and the prompt comes with the next click on Test AI connection, Generate answers or Test search. An endpoint that is not https is not saved; while you are still typing it nothing is said, and the status line says so when you leave the box.
 - Apply tab: "Generate answers" and "Generate & Fill all answers" share one row.
+
+
+### v0.5.31
+
+- Profile: View buttons. "View saved resume" and "View saved cover letter" open the saved attachment in a new tab (Chrome shows a PDF itself and downloads a Word file); "View prompt file" and "View resume text" open the saved text in a new tab. Each button is there only when there is something to view. The files are read from this computer; nothing is sent anywhere.
