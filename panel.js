@@ -8034,6 +8034,19 @@ function reportSave(name, json) {
   link.remove();
   setTimeout(() => URL.revokeObjectURL(link.href), 60000);
 }
+// Job Finder → "Clear all": back to an empty tab. Only what Job Finder shows and remembers for this session; nothing saved is removed.
+$('finderclear').onclick = () => {
+  if (busy) return;
+  finderJob = null;
+  finderReport = null;
+  caught = null;
+  lastFinderMode = 'application';
+  for (const id of ['catchtext', 'findertitle', 'findercompany', 'finderfilter']) $(id).value = '';
+  $('finderview').value = 'all';
+  showCaughtJob(null);
+  $('joblinkresults').replaceChildren();
+  status('Job Finder cleared.');
+};
 // Job Finder → "Report problem": what the last search did. Nothing is searched again and no AI is asked.
 $('finderreport').onclick = guard(async () => {
   if (!finderReport) throw Error('Run a search first (Find original application URL), then click Report problem.');

@@ -632,3 +632,8 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - A place in brackets after the company name ("Company (City, Country)") is taken off the name and used as the job location, so the company is recognised in the results and the searches no longer carry the brackets.
 - The sentence searched from the job description is prose only: lists of benefits and lines glued together are passed over. Text read from the page keeps the boundaries between lines.
 - Job Finder says when a site keeps its Apply link locked ("Get the apply link"); the report file records it.
+
+
+### v0.5.24
+
+- Job Finder: "Clear all" button under the results. It empties the job description box, the caught job, the title and company overrides, the filter and the results, and forgets the last search (so "Report problem" asks for a new search). Saved settings, keys, the profile and the Apply tab are not touched.
