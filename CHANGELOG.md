@@ -649,3 +649,8 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 
 - Job Finder reads the job's own part of the page: the container that holds the page heading. On a page whose only article element is a card in "Related jobs" (We Work Remotely), it had read that card, so the company and the salary came from another job.
 - The company is taken from "... at Company" in the page title, then from an element next to the heading; never from a list of other jobs.
+
+
+### v0.5.27
+
+- Job Finder: "Clear all" moved to the top of the tab, next to "Grant site access". Its explanation shows when the pointer rests on the button.
