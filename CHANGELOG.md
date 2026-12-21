@@ -654,3 +654,8 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 ### v0.5.27
 
 - Job Finder: "Clear all" moved to the top of the tab, next to "Grant site access". Its explanation shows when the pointer rests on the button.
+
+
+### v0.5.28
+
+- New look for the whole panel, in dark and light: violet-to-rose gradient on the main buttons and the active tab, a pill-shaped tab bar, softer rounded panels, a soft colour glow behind the header, a frosted status bar and a styled file chooser. Colours and shapes only: every button, setting and feature is where it was. Motion is switched off when the system asks for reduced motion.

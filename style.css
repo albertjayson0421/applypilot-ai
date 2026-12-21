@@ -1,6 +1,6 @@
-/* ApplyPilot side panel — v0.4.67 layout and visual refresh. Element ids and class names used by panel.js are unchanged. */
-:root{color-scheme:dark;--bg:#0b101c;--panel:#121929;--raised:#182236;--input:#0e1524;--text:#e9eef9;--muted:#93a1bc;--line:#232f47;--primary:#7b5cff;--primary-2:#5b6cff;--accent:#2dd4a8;--accent-ink:#04261e;--danger:#f0788f;--warn:#f5b83d;--radius:12px;--shadow:0 6px 18px #0004}
-:root[data-theme=light]{color-scheme:light;--bg:#eef1f8;--panel:#fff;--raised:#f4f6fb;--input:#f6f8fc;--text:#17223b;--muted:#5a6882;--line:#d9e0ee;--primary:#5a40d0;--primary-2:#3f55d8;--accent:#0b8a72;--accent-ink:#fff;--danger:#b3243f;--warn:#9a5800;--shadow:0 6px 18px #1b2a4a1a}
+/* ApplyPilot side panel. Base layout from v0.4.67; colours and shapes restyled in v0.5.28 (see the end of this file). Element ids and class names used by panel.js are unchanged. */
+:root{color-scheme:dark;--bg:#0a0a14;--panel:#141527;--raised:#1c1e36;--input:#0e0f1f;--text:#f2f2fb;--muted:#a0a3c2;--line:#282b4a;--primary:#a78bfa;--primary-2:#f472b6;--grad-a:#7c3aed;--grad-b:#db2777;--accent:#34d8b0;--accent-ink:#04261e;--danger:#fb7c96;--warn:#f5b83d;--radius:16px;--shadow:0 10px 30px #0006;--glow:0 6px 20px #7c3aed40}
+:root[data-theme=light]{color-scheme:light;--bg:#f6f3fb;--panel:#fff;--raised:#f4effb;--input:#faf8fd;--text:#1c1730;--muted:#625b7a;--line:#e3dbf0;--primary:#6d3fe0;--primary-2:#c81e7a;--grad-a:#6d3fe0;--grad-b:#c81e7a;--accent:#0b8a72;--accent-ink:#fff;--danger:#b3243f;--warn:#9a5800;--shadow:0 10px 28px #3b1d6b1a;--glow:0 6px 18px #6d3fe033}
 *{box-sizing:border-box}
 html{overflow-x:clip;overflow-y:auto}
 html,body{width:100%;max-width:100%;min-width:0}
@@ -178,3 +178,44 @@ button.submit{background:transparent;border:1.5px solid var(--warn);color:var(--
 .caught-job details{margin:8px 0}.caught-job summary{cursor:pointer;font-size:12px;color:var(--muted)}
 .caught-description{white-space:pre-wrap;font-size:12px;line-height:1.5;max-height:260px;overflow:auto;margin-top:6px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
 .finder-gated{border-color:var(--warn)}.finder-gated strong{color:var(--warn);margin-top:0}
+
+/* Couture theme (v0.5.28): violet-to-rose gradients, soft glass panels, pill navigation. Colours and shapes only: element ids, class
+   names and layout rules used by panel.js and the tests are unchanged. White text on the gradient keeps a contrast of 4.5:1 or more. */
+body{background:radial-gradient(520px 300px at -10% -6%,color-mix(in srgb,var(--grad-a) 26%,transparent),transparent 70%),radial-gradient(460px 280px at 112% -4%,color-mix(in srgb,var(--grad-b) 20%,transparent),transparent 70%),var(--bg);background-attachment:fixed;font-family:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif}
+::selection{background:color-mix(in srgb,var(--grad-a) 45%,transparent)}
+*{scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+h1{font-size:18px;font-weight:750;letter-spacing:-.02em}
+h1 span{background:linear-gradient(100deg,var(--primary),var(--primary-2));-webkit-background-clip:text;background-clip:text;color:transparent}
+h2{font-size:17px;font-weight:720;letter-spacing:-.015em}
+h3{letter-spacing:.09em}
+.logo{border-radius:11px;box-shadow:var(--glow)}
+.version{border-color:color-mix(in srgb,var(--primary) 40%,var(--line));color:var(--primary);font-weight:650;background:color-mix(in srgb,var(--primary) 9%,var(--panel))}
+nav{gap:2px;padding:4px;border:1px solid var(--line);border-radius:999px;background:color-mix(in srgb,var(--panel) 82%,transparent);box-shadow:inset 0 1px 0 #ffffff0a}
+nav button{border:0;border-radius:999px;padding:8px 6px;font-weight:600;transition:color .15s,background .15s,box-shadow .15s}
+nav button:hover:not(:disabled):not(.active){background:color-mix(in srgb,var(--primary) 12%,transparent);transform:none}
+nav button.active{color:#fff;background:linear-gradient(100deg,var(--grad-a),var(--grad-b));box-shadow:var(--glow)}
+button{border-radius:11px;letter-spacing:.005em;transition:filter .15s,background .15s,border-color .15s,box-shadow .15s,transform .15s}
+button:not(.secondary):not(.danger):not(.accent):not(.submit):not(nav *){background:linear-gradient(100deg,var(--grad-a),var(--grad-b));box-shadow:var(--glow)}
+button:hover:not(:disabled){transform:translateY(-1px)}button:active:not(:disabled){transform:none}
+button.secondary{background:color-mix(in srgb,var(--raised) 88%,transparent);box-shadow:inset 0 1px 0 #ffffff0a}
+button.secondary:hover:not(:disabled){border-color:var(--primary);background:color-mix(in srgb,var(--primary) 10%,var(--raised))}
+button.accent{border-radius:13px;box-shadow:0 8px 22px color-mix(in srgb,var(--accent) 30%,transparent)}
+nav button,.report-row button,.status-heading #stop{box-shadow:none}
+.report-row button{background:transparent!important}
+#stop{background:#a52240!important}
+.panel{border-radius:var(--radius);padding:16px;background:linear-gradient(180deg,color-mix(in srgb,var(--panel) 94%,var(--primary) 6%),var(--panel) 120px);box-shadow:var(--shadow),inset 0 1px 0 #ffffff0d}
+.field,.memory-record,.memory-editor,.resume-status-card,.submitted-item,.joblinks,.question-tools,.change-summary{border-radius:13px}
+.joblinks{background:color-mix(in srgb,var(--input) 55%,transparent)}
+.metrics div{border-radius:13px;background:linear-gradient(180deg,color-mix(in srgb,var(--panel) 90%,var(--primary-2) 10%),var(--panel))}
+.metrics b{background:linear-gradient(100deg,var(--primary),var(--primary-2));-webkit-background-clip:text;background-clip:text;color:transparent;font-size:16px}
+textarea,input:not([type=checkbox]):not([type=radio]),select{border-radius:10px}
+textarea:hover,input:not([type=checkbox]):hover,select:hover{border-color:color-mix(in srgb,var(--primary) 45%,var(--line))}
+textarea:focus,input:not([type=checkbox]):focus,select:focus{box-shadow:0 0 0 3px color-mix(in srgb,var(--primary) 26%,transparent)}
+.statusbar{background:color-mix(in srgb,var(--panel) 86%,transparent);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border-radius:0 0 var(--radius) var(--radius)}
+.status-dot{box-shadow:0 0 0 3px color-mix(in srgb,currentColor 22%,transparent)}
+.status-counters>div{border-radius:11px}
+#scrollToTop{background:linear-gradient(135deg,var(--grad-a),var(--grad-b));box-shadow:var(--glow)}
+.help-guide summary::marker{color:var(--primary)}
+.caught-description{border-radius:10px}
+input[type=file]::file-selector-button{font:600 11.5px/1.2 inherit;margin-right:10px;padding:6px 11px;border:1px solid var(--line);border-radius:9px;background:var(--raised);color:var(--text);cursor:pointer}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation-duration:.01s!important}button:hover:not(:disabled){transform:none}}
