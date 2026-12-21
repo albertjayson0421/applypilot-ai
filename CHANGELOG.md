@@ -659,3 +659,8 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 ### v0.5.28
 
 - New look for the whole panel, in dark and light: violet-to-rose gradient on the main buttons and the active tab, a pill-shaped tab bar, softer rounded panels, a soft colour glow behind the header, a frosted status bar and a styled file chooser. Colours and shapes only: every button, setting and feature is where it was. Motion is switched off when the system asks for reduced motion.
+
+
+### v0.5.29
+
+- Apply tab, 01 · Job context: "Clear All" moved up next to "Grant site access" (as in Job Finder), "Scan job description" moved under the two text boxes, and "Clear JD" removed. Emptying the job description box by hand now does what Clear JD did: the tailored files of that application are dropped and the answers are kept.

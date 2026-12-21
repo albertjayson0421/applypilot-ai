@@ -5487,17 +5487,12 @@ $('jdscan').onclick = guard(async () => {
         : ''),
   );
 });
-$('jd').onchange = () => {
+// Emptying the box ends the application, as the former Clear JD button did.
+$('jd').onchange = async () => {
   invalidateJD();
   setJdTitle('');
   chrome.storage.local.set({ jd: $('jd').value });
-};
-$('clear').onclick = async () => {
-  $('jd').value = '';
-  invalidateJD();
-  setJdTitle('');
-  chrome.storage.local.set({ jd: '' });
-  await endTailorSession();
+  if (!$('jd').value.trim()) await endTailorSession();
 };
 // Clearing the job description, or scanning a new one, ends the application: its confirmed files and facts go too.
 async function endTailorSession() {
