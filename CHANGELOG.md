@@ -643,3 +643,9 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 
 - Job Finder no longer shows a job board's own Apply link (same site as the posting, such as board.com/jobs/<job>/apply) as the application URL. Such a link passes through the board, and Chrome does not let the panel read where it lands. The search now runs, the employer's own job list is read, and the board's link stays in the results marked as passing through the board. On the employer's own site or an application system the Apply link is shown at once, as before.
 - The Job Finder report records the direct-link case: which link was shown without searching.
+
+
+### v0.5.26
+
+- Job Finder reads the job's own part of the page: the container that holds the page heading. On a page whose only article element is a card in "Related jobs" (We Work Remotely), it had read that card, so the company and the salary came from another job.
+- The company is taken from "... at Company" in the page title, then from an element next to the heading; never from a list of other jobs.

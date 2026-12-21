@@ -51,6 +51,9 @@ function universalEvidence(){
  const label=e=>[e.innerText,e.getAttribute('aria-label'),e.title].filter(Boolean).join(' ').trim();
  nodes.sort((a,b)=>Number(/apply|career|job|original|position/i.test(label(b)))-Number(/apply|career|job|original|position/i.test(label(a))));
  for(const e of nodes){for(const a of e.attributes){if(/^(href|src|content|data-.*(?:url|href|link|target|redirect))$/i.test(a.name))add(a.value,label(e)||a.name);}}
- return {title:String(title).slice(0,200),company:String(company||document.querySelector('[itemprop="hiringOrganization"], [class*="company-name"]')?.innerText||'').slice(0,150),links};
+ // Without job data: "… at Company" in the page title, then a company element next to the heading (never one from a list of other jobs).
+ const h1=document.querySelector('h1'),near=h1?.closest('header,section,article,main,[role=main]')||(h1?null:document),sel='[itemprop="hiringOrganization"], [class*="company-name"]';
+ const named=(document.title.match(/\s(?:at|@)\s+([^|–—·]{2,60}?)(?:\s*(?:[|–—·]| - )|$)/)||[])[1]||'';
+ return {title:String(title).slice(0,200),company:String(company||named||near?.querySelector(sel)?.innerText||'').trim().slice(0,150),links};
 }
 function selectedEvidence(raw,links){try{const j=JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/gi,''));return Array.isArray(j)?j.filter(x=>Number.isInteger(x.id)&&links[x.id]&&['application','description'].includes(x.kind)).slice(0,12).map(x=>({...links[x.id],kind:x.kind})):[];}catch{return [];}}
