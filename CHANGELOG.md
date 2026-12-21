@@ -624,3 +624,11 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 
 - Job Finder: "Report problem" button under the results. It saves a report file to Downloads with what the last search did: the job that was searched for, whether the Apply link was behind sign-in, every search and employer job list that was read, and the ranked results with their scores and reasons. Profile details and API keys are removed, as in the Apply tab's report. Nothing is searched again and no AI is asked.
 - Job Finder reads the company from "… at Company" in the page title when the page states it nowhere else, so no AI request is needed for that.
+
+
+### v0.5.23
+
+- Job Finder reads the employer's job list on careers-page.com (a seventh application system). When the web search returns only the employer's list page, the job with the same title is taken from the list and offered with its own address.
+- A place in brackets after the company name ("Company (City, Country)") is taken off the name and used as the job location, so the company is recognised in the results and the searches no longer carry the brackets.
+- The sentence searched from the job description is prose only: lists of benefits and lines glued together are passed over. Text read from the page keeps the boundaries between lines.
+- Job Finder says when a site keeps its Apply link locked ("Get the apply link"); the report file records it.
