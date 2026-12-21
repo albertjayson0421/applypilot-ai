@@ -664,3 +664,10 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 ### v0.5.29
 
 - Apply tab, 01 · Job context: "Clear All" moved up next to "Grant site access" (as in Job Finder), "Scan job description" moved under the two text boxes, and "Clear JD" removed. Emptying the job description box by hand now does what Clear JD did: the tailored files of that application are dropped and the answers are kept.
+
+
+### v0.5.30
+
+- Profile and Settings have no Save buttons. Personal information and resume text are saved as you type (and after a resume text import); every setting, the theme and the Tavily key and consent are saved as you type or tick a box. Typing is saved a third of a second after the last key, and at once when the field is left or the panel is hidden. The status line confirms each save.
+- Chrome shows its site-access prompt only after a click or key press. When it cannot be shown while a setting is saved, the setting is still saved and the prompt comes with the next click on Test AI connection, Generate answers or Test search. An endpoint that is not https is not saved; while you are still typing it nothing is said, and the status line says so when you leave the box.
+- Apply tab: "Generate answers" and "Generate & Fill all answers" share one row.

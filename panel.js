@@ -4901,12 +4901,23 @@ function retryDelay(signal) {
     signal.addEventListener('abort', stop, { once: true });
   });
 }
+// Access to one site. Chrome shows its prompt only right after a click or key press; when it cannot, this answers false and the
+// caller says which button to click.
+async function allowSite(origin) {
+  const origins = [origin + '/*'];
+  try {
+    return (await chrome.permissions.contains({ origins })) || (await chrome.permissions.request({ origins }));
+  } catch {
+    return false;
+  }
+}
 async function apiConfig(settings) {
   const key = settings.key?.trim();
   if (!key) throw Error('Configure API key first');
   const url = new URL(settings.endpoint);
   if (url.protocol !== 'https:' || url.username || url.password) throw Error('HTTPS endpoint required');
-  if (!(await chrome.permissions.contains({ origins: [url.origin + '/*'] }))) throw Error('Save settings to grant API access');
+  if (!(await allowSite(url.origin)))
+    throw Error('Chrome has not allowed access to ' + url.origin + ' yet. Open Settings, click Test AI connection and accept the prompt.');
   return { key, url };
 }
 async function modelRequest(messages, config, model, signal, opts = {}) {
@@ -7379,18 +7390,53 @@ $('removeTailor').onclick = guard(async () => {
   await saveTailor();
   status('Prompt file removed');
 });
-$('saveprofile').onclick = guard(async () => {
+// Profile and Settings have no Save button (v0.5.30): a change is saved as it is typed (a third of a second after the last key, so
+// storage is not written for every letter), at once when the field is left or a box is ticked, and at once when the panel is hidden.
+// While typing (quiet) nothing is asked and nothing is refused aloud: Chrome's site prompt and the endpoint check wait for the field to be left.
+const pendingSaves = new Map();
+function autosave(ids, save) {
+  for (const id of ids) {
+    const e = $(id);
+    const now = (quiet) => {
+      clearTimeout(pendingSaves.get(id)?.timer);
+      pendingSaves.delete(id);
+      return save(quiet);
+    };
+    e.addEventListener('input', () => {
+      clearTimeout(pendingSaves.get(id)?.timer);
+      pendingSaves.set(id, { timer: setTimeout(() => now(true), 300), now });
+    });
+    e.addEventListener('change', () => now(false));
+  }
+}
+const flushSaves = () => [...pendingSaves.values()].forEach((x) => x.now(true));
+addEventListener('pagehide', flushSaves);
+document.addEventListener('visibilitychange', () => document.hidden && flushSaves());
+// Nothing is saved before the saved values are on screen: an early change must not overwrite the saved key with an empty box.
+let formsLoaded = false;
+async function saveProfile() {
+  if (!formsLoaded) return;
   await chrome.storage.local.set({ profile: { info: $('info').value, resume: $('resume').value } });
-  status('Profile saved');
-});
+  status('Profile saved automatically');
+}
+autosave(['info', 'resume'], saveProfile);
 $('upload').onchange = async () => {
   const f = $('upload').files[0];
-  if (f) $('resume').value = await f.text();
+  if (!f) return;
+  $('resume').value = await f.text();
+  await saveProfile();
 };
-$('savesettings').onclick = guard(async () => {
-  const endpoint = new URL($('endpoint').value);
-  if (endpoint.protocol !== 'https:') throw Error('HTTPS required');
-  if (!(await chrome.permissions.request({ origins: [endpoint.origin + '/*'] }))) throw Error('API permission denied');
+async function saveSettings(quiet = false) {
+  if (!formsLoaded) return;
+  let endpoint;
+  try {
+    endpoint = new URL($('endpoint').value.trim());
+    if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password) throw 0;
+  } catch {
+    if (!quiet) status('Settings not saved: the API endpoint must be an https:// address. The endpoint saved before stays in use.');
+    return;
+  }
+  const allowed = quiet || (await allowSite(endpoint.origin));
   await chrome.storage.local.set({
     settings: {
       endpoint: endpoint.href,
@@ -7410,9 +7456,30 @@ $('savesettings').onclick = guard(async () => {
   fillSensitive = $('fillSensitive').checked;
   fillAllAuto = $('fillAllAuto').checked;
   autoLabel();
-  if (fields.length) render();
-  status('Settings saved');
-});
+  if (fields.length && !busy) render();
+  status(
+    allowed
+      ? 'Settings saved automatically'
+      : 'Settings saved. Chrome has not allowed access to ' + endpoint.origin + ' yet: click Test AI connection and accept the prompt.',
+  );
+}
+autosave(
+  [
+    'endpoint',
+    'model',
+    'fallbackModel',
+    'key',
+    'custom',
+    'freeOnly',
+    'consent',
+    'autoApprove',
+    'fillAllAuto',
+    'fillSensitive',
+    'smartLearning',
+    'theme',
+  ],
+  saveSettings,
+);
 $('delete').onclick = guard(async () => {
   if (confirm('Delete all saved profile, settings, JD and knowledge?')) {
     await chrome.storage.local.clear();
@@ -7464,6 +7531,7 @@ document.querySelectorAll('[data-page]').forEach(
   autoLabel();
   $('theme').value = settings.theme || 'dark';
   document.documentElement.dataset.theme = $('theme').value;
+  formsLoaded = true;
 })();
 
 $('smartLearning').onchange = () => {
@@ -7948,17 +8016,25 @@ $('finddescription').onclick = guard((signal) => {
   lastFinderMode = 'description';
   return searchJob(lastFinderMode, signal);
 }, true);
-$('savesearch').onclick = guard(async () => {
+let searchLoaded = false;
+async function saveSearch(quiet = false) {
+  if (!formsLoaded || !searchLoaded) return;
   const key = $('searchkey').value.trim();
-  if (!key) throw Error('Enter Tavily API key');
-  if (!$('searchconsent').checked) throw Error('Enable public job search consent');
-  if (!(await chrome.permissions.request({ origins: ['https://api.tavily.com/*'] }))) throw Error('Search permission denied');
-  await chrome.storage.local.set({ searchConfig: { key, consent: true } });
-  status('Search settings saved');
-});
+  const consent = $('searchconsent').checked;
+  await chrome.storage.local.set({ searchConfig: { key, consent } });
+  if (!key || !consent) return status('Search settings saved. Job Finder searches need both the Tavily key and the consent box.');
+  const allowed = quiet || (await allowSite('https://api.tavily.com'));
+  status(
+    allowed
+      ? 'Search settings saved automatically'
+      : 'Search settings saved. Chrome has not allowed access to api.tavily.com yet: click Test search and accept the prompt.',
+  );
+}
+autosave(['searchkey', 'searchconsent'], saveSearch);
 $('testsearch').onclick = guard(async (signal) => {
   const { searchConfig = {} } = await chrome.storage.local.get('searchConfig');
-  if (!searchConfig.key || !searchConfig.consent) throw Error('Save search settings first');
+  if (!searchConfig.key || !searchConfig.consent) throw Error('Enter the Tavily key and tick the consent box first');
+  if (!(await allowSite('https://api.tavily.com'))) throw Error('Search permission denied');
   await tavilySearch('software engineer careers', searchConfig.key, signal);
   status('Tavily connection successful');
 }, true);
@@ -7966,6 +8042,7 @@ $('testsearch').onclick = guard(async (signal) => {
   const { searchConfig = {} } = await chrome.storage.local.get('searchConfig');
   $('searchkey').value = searchConfig.key || '';
   $('searchconsent').checked = !!searchConfig.consent;
+  searchLoaded = true;
 })();
 
 $('finderfilter').oninput = filterFinderResults;

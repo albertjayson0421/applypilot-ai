@@ -50,7 +50,10 @@ button.danger:hover:not(:disabled){background:color-mix(in srgb,var(--danger) 12
 .report-row{margin-top:12px;padding-top:10px;border-top:1px dashed var(--line)}
 .report-row button{background:transparent;border-color:var(--line);color:var(--muted);margin-bottom:6px}
 .report-row button:hover:not(:disabled){color:var(--text)}
-#generatefill+small{display:block;margin:6px 0 4px}
+#generatefillhelp{display:block;margin:6px 0 4px}
+/* Generate answers and Generate & Fill share a row (v0.5.30): same size, the label may wrap. */
+.btn-row>button.accent{padding:9px 10px;font-size:12px;border-radius:11px}
+.autosave-note{display:block;margin:10px 0 4px}
 
 /* Cards and sections */
 section{min-width:0}
