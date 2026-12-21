@@ -683,3 +683,14 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - A Yes/No choice that is already on the site can be changed from the panel. Before, the card of a radio question or a Yes/No button pair was locked once it was filled (or once the site had a choice), so a wrong "No" could only be corrected on the site itself (reported on a Workable form). The card now stays open like a text box: pick the other option, tick Approve for filling and fill again.
 - A choice on the site is still never changed unless you changed the card and approved it yourself. Sensitive questions that are filled by hand only (consent, visa, gender and similar) stay locked as before.
 - The card of plain radio buttons and of a Yes/No button pair now shows which option the site holds.
+
+
+### v0.5.33
+
+- Tailored resume and cover letter: new designed look. A violet-to-rose strip and a softly tinted header, the name in DM Serif Display, text in DM Sans, small violet section headings with a hairline, job title in bold with the company in rose, dates and place on a small grey line, violet bullet dots, skills in two columns. Cover letter: the same header, a serif greeting, the bullets in a tinted box, a serif signature and a strip at the bottom. Pages are A4.
+- The two font families are inside the extension (pdf-fonts.js, SIL Open Font License, see fonts-license.txt) and inside each PDF, so the files look the same everywhere. Nothing is downloaded. A PDF is now about 130-150 KB. If the font file cannot be loaded, the same layout is written with the standard fonts.
+- The files are still text, not pictures: every word is one piece of text, so resume readers take the words out whole. Letter spacing in headings is kept small for that reason.
+- The header is yours and is not rewritten for the job: the title line under the name is the "Title:" (or "Headline:") line of your Profile, or else your most recent job title. Before, the target position was printed there.
+- Section order is Summary, Professional Experience, Education, Skills, Additional Information.
+- The model is told to keep every job (title, company, dates, place) and every education entry as your profile gives them, and to rewrite only the summary, the bullets of each job and the skills.
+- A letter with a mark that the fonts do not hold (for example in a name) is written as its plain letter and no longer as "?".
