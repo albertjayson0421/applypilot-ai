@@ -676,3 +676,10 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 ### v0.5.31
 
 - Profile: View buttons. "View saved resume" and "View saved cover letter" open the saved attachment in a new tab (Chrome shows a PDF itself and downloads a Word file); "View prompt file" and "View resume text" open the saved text in a new tab. Each button is there only when there is something to view. The files are read from this computer; nothing is sent anywhere.
+
+
+### v0.5.32
+
+- A Yes/No choice that is already on the site can be changed from the panel. Before, the card of a radio question or a Yes/No button pair was locked once it was filled (or once the site had a choice), so a wrong "No" could only be corrected on the site itself (reported on a Workable form). The card now stays open like a text box: pick the other option, tick Approve for filling and fill again.
+- A choice on the site is still never changed unless you changed the card and approved it yourself. Sensitive questions that are filled by hand only (consent, visa, gender and similar) stay locked as before.
+- The card of plain radio buttons and of a Yes/No button pair now shows which option the site holds.

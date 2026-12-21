@@ -1233,6 +1233,7 @@ async function pageAgent(mode, ...agentArgs) {
         required: !!title.className.match(/required/i),
         maxLength: null,
         existing: buttons.some((b) => b.getAttribute('aria-pressed') === 'true'),
+        existingValue: buttons.find((b) => b.getAttribute('aria-pressed') === 'true')?.dataset.option || '',
         manual:
           /consent|agree|certif|signature|declaration|disability|ethnicity|gender|criminal|government id|captcha|background check|citizenship|nationality|visa|sponsorship|work authori[sz]ation|salary history|social security|race|religion|veteran|privacy|terms and conditions|hispanic|latin[aox]\b|latinx|sexual orientation|transgender|lgbt|marital status|pregnan|medical condition/i.test(
             question,
@@ -1917,11 +1918,15 @@ async function pageAgent(mode, ...agentArgs) {
             ? validOption(el.selectedOptions[0])
               ? optionKey(el.selectedOptions[0])
               : ''
-            : sliderMoved(el)
-              ? el.value
-              : !options.length && ['text', 'email', 'tel', 'url', 'textarea'].includes(type)
-                ? String(el.value || '').trim()
-                : '',
+            : type === 'radio'
+              ? group.some((x) => x.checked)
+                ? String(group.findIndex((x) => x.checked))
+                : ''
+              : sliderMoved(el)
+                ? el.value
+                : !options.length && ['text', 'email', 'tel', 'url', 'textarea'].includes(type)
+                  ? String(el.value || '').trim()
+                  : '',
         // A slider: its limits tell the panel and the model which numbers it takes.
         ...(el.type === 'range'
           ? { range: { min: el.min === '' ? 0 : Number(el.min), max: el.max === '' ? 100 : Number(el.max), step: Number(el.step) || 1 } }
@@ -2051,6 +2056,7 @@ async function pageAgent(mode, ...agentArgs) {
           required: question.includes('*'),
           maxLength: null,
           existing: all.some(selected),
+          existingValue: all.some(selected) ? buttonLabel(all.find(selected)).toLowerCase() : '',
           manual:
             /consent|agree|certif|signature|declaration|disability|ethnicity|gender|criminal|government id|captcha|background check|citizenship|nationality|visa|sponsorship|work authori[sz]ation|salary history|social security|race|religion|veteran|privacy|terms and conditions|hispanic|latin[aox]\b|latinx|sexual orientation|transgender|lgbt|marital status|pregnan|medical condition/i.test(
               question,
@@ -3559,7 +3565,7 @@ async function pageAgent(mode, ...agentArgs) {
     async function fillAriaRadio(a, e, els) {
       const x = els[Number(a.value)];
       if (x?.getAttribute('aria-checked') === 'true' || x?.querySelector('input:checked')) return 'Filled';
-      if (els.some((x) => x.getAttribute('aria-checked') === 'true')) return 'Skipped existing radio';
+      if (!a.overwrite && els.some((x) => x.getAttribute('aria-checked') === 'true')) return 'Skipped existing radio';
       if (!x || x.getAttribute('aria-disabled') === 'true') return 'Invalid radio';
       (x.querySelector('label') || x).click();
       await new Promise((r) => setTimeout(r, 150));
@@ -3618,7 +3624,7 @@ async function pageAgent(mode, ...agentArgs) {
         b.classList.contains('active');
       if (els.length !== 2 || !els.every((b) => /^(yes|no)$/.test(label(b)))) return 'Button group changed; rescan';
       if (els.some((b) => label(b) === a.value.trim().toLowerCase() && selected(b))) return 'Filled';
-      if (els.some(selected)) return 'Skipped existing button selection';
+      if (!a.overwrite && els.some(selected)) return 'Skipped existing button selection';
       const chosen = els.find((b) => label(b) === a.value.trim().toLowerCase());
       if (!chosen || chosen.disabled || chosen.getAttribute('aria-disabled') === 'true' || !chosen.getClientRects().length)
         return 'Invalid button option';
@@ -3903,7 +3909,7 @@ async function pageAgent(mode, ...agentArgs) {
     async function fillRadio(a, e, els) {
       const x = els[Number(a.value)];
       if (x?.checked) return 'Filled';
-      if (els.some((x) => x.checked)) return 'Skipped existing radio';
+      if (!a.overwrite && els.some((x) => x.checked)) return 'Skipped existing radio';
       if (!x || x.disabled) return 'Invalid radio';
       (Array.from(x.labels || []).find((l) => l.getClientRects().length) || x).click();
       await wait(120);
@@ -4275,7 +4281,21 @@ function replaceable(f) {
     !f.datePicker &&
     (f.type === 'checkbox-group'
       ? f.options.length > 0
-      : !f.manual && ['text', 'email', 'tel', 'url', 'number', 'range', 'search', 'textarea', 'select-one', 'combobox'].includes(f.type))
+      : !f.manual &&
+        [
+          'text',
+          'email',
+          'tel',
+          'url',
+          'number',
+          'range',
+          'search',
+          'textarea',
+          'select-one',
+          'combobox',
+          'radio',
+          'button-group',
+        ].includes(f.type))
   );
 }
 // A drafted or saved answer for a slider becomes a number the slider can take ("8 years" → 8; above the top → the top).
@@ -7064,7 +7084,7 @@ async function fill(verifiedOnly = false, signal) {
         '". To replace it with the answer here, tick Approve for filling and fill again.';
     }
   }
-  // A choice was already made on the site after the scan: say which one, and show it on the card. A choice on the site is never changed.
+  // A choice was already made on the site after the scan: say which one. It is changed only after the user approves the card again.
   const chosen = items.filter((a, j) => results[j] === 'Skipped existing radio' && !fields[a.i].existing);
   if (chosen.length) {
     let now = null;
@@ -7078,13 +7098,15 @@ async function fill(verifiedOnly = false, signal) {
       if (m.length !== 1 || !m[0].existing) continue;
       f.existing = true;
       f.existingValue = m[0].existingValue || '';
-      if (answers[a.i]) answers[a.i].approved = false;
+      const d = answers[a.i] || (answers[a.i] = {});
+      d.userEdited = true;
+      d.approved = false;
       $('approve' + a.i).checked = false;
       const label = f.options.find((o) => o.value === f.existingValue)?.label;
       $('answer' + a.i).parentElement.querySelector('.note').textContent =
         'Not filled: the site already has ' +
         (label ? '"' + String(label).slice(0, 60) + '"' : 'an option') +
-        ' selected for this question. ApplyPilot does not change a choice already made on the site; change it there if it is not your answer.';
+        ' selected for this question. To replace it with the answer here, tick Approve for filling and fill again.';
     }
   }
   const halted = results.filter((x) => /^Stopped before/.test(x)).length;
