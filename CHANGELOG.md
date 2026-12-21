@@ -701,3 +701,10 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - Job Finder: an employer job list whose name differs from the company name is read when a search result from that list names the company in its title (reported for Shore360: its list is called "jobs360", and the result was titled "... - Shore360 | Career Page"). Before, such a list was dropped and the open job on it was missed.
 - Job Finder: an employer site of the form name.careers-page.com is read. It has no job feed, so its own job search is asked for the first words of the job title (two requests at most) and the job links of the answer are used. The site is also guessed from the company name.
 - A list of another employer is still not read: the name of the list must resemble the company name, or the title of the search result must name the company.
+
+
+### v0.5.35
+
+- Job Finder: an employer job list seen in the search results is also read when the text of that result names the company, not only its title (reported for Banco Plata, S.A., Institución de Banca Múltiple: its Greenhouse list is called "platacard", the search returned other jobs from it, and the wanted job was open on that list but was not found).
+- A list is still not read when its search result names the company nowhere, even if it holds a job with the same title.
+- Catch job details: a price that the reader would pay (a job board's own subscription, "part of Pro, from $2.99 a week") is no longer read as the salary. The pay of the job is still read when the page states it.

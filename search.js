@@ -112,8 +112,8 @@ async function searchJob(mode,signal,deep=false){
  if(mode==='application'){status("Checking the employer's own job list…");
   const like=slug=>{const a=finderSlug(job.company),b=slug.replace(/[^a-z0-9]/g,'');return a.length>=3&&b.length>=3&&(a.includes(b)||b.includes(a));};
   const refs=new Map();for(const r of finderBoardRefs([page.url,...(page.links||[]).map(l=>l.url),...(ev.links||[]).map(l=>l.url)],''))refs.set(r.sys+':'+r.slug,{...r,trusted:true});
-  // A job list seen in the search results is read when its name is like the company's, or when the title of that result names the company ("… - Shore360 | Career Page" for the list "jobs360").
-  const named=x=>{const c=finderCompany(job.company);return c.length>=3&&(' '+finderNorm(x.title)+' ').includes(' '+c+' ');};
+  // A job list seen in the search results is read when its name is like the company's, or when that result names the company in its title or text ("… - Shore360 | Career Page" for the list "jobs360"; a page that says "Banco Plata, S.A., Institución de Banca Múltiple" for the list "platacard").
+  const cos=[...new Set([job.company,...finderCompanyNames(job.company)].map(finderCompany))].filter(c=>c.length>=3),named=x=>{const t=' '+finderNorm([x.title,x.content,String(x.raw||'').slice(0,3000)].join(' '))+' ';return cos.some(c=>t.includes(' '+c+' '));};
   for(const x of pool.values())for(const r of finderBoardRefs([x.url],'')){const k=r.sys+':'+r.slug;if(!refs.has(k)&&(like(r.slug)||named(x)))refs.set(k,{...r,trusted:true});}
   for(const r of finderBoardRefs([],job.company)){const k=r.sys+':'+r.slug;if(!refs.has(k))refs.set(k,{...r,trusted:false});}
   let found=0;
@@ -184,7 +184,7 @@ function catchJobFacts(){
  set('location',item('jobLocation'),'page');set('employmentType',item('employmentType'),'page');set('salary',item('baseSalary'),'page');set('posted',item('datePosted').slice(0,10),'page');
  // 3. Wording in the page text.
  const body=String(main.innerText||main.textContent||'').slice(0,30000);
- {const cur='(?:[$€£₱¥₹]|\\b(?:USD|EUR|GBP|PHP|CAD|AUD|SGD|INR)\\b\\s?)',amt='\\d[\\d,.]*\\s?[kK]?',unit='(?:\\s?(?:\\/|per|an?)\\s?(?:hour|hr|month|mo|year|yr|annum|week|day))';const m=body.match(new RegExp(cur+amt+'\\s?(?:-|–|—|to)\\s?'+cur+'?'+amt+unit+'?','i'))||body.match(new RegExp(cur+amt+unit,'i'));if(m)set('salary',m[0],'text');}
+ {const cur='(?:[$€£₱¥₹]|\\b(?:USD|EUR|GBP|PHP|CAD|AUD|SGD|INR)\\b\\s?)',amt='\\d[\\d,.]*\\s?[kK]?',unit='(?:\\s?(?:\\/|per|an?)\\s?(?:hour|hr|month|mo|year|yr|annum|week|day))';const price=/\b(?:subscription|subscribe|upgrade|membership|pricing|free trial|before you pay|you pay|billed|part of (?:pro|premium|plus))\b/i,pay=re=>[...body.matchAll(re)].find(m=>!price.test(body.slice(Math.max(0,m.index-160),m.index).split(/[.!?](?:\s|(?=[A-Z]))|\n/).pop()+m[0]+body.slice(m.index+m[0].length,m.index+m[0].length+60).split(/[.!?](?:\s|(?=[A-Z]))|\n/)[0]));const m=pay(new RegExp(cur+amt+'\\s?(?:-|–|—|to)\\s?'+cur+'?'+amt+unit+'?','gi'))||pay(new RegExp(cur+amt+unit,'gi'));if(m)set('salary',m[0],'text');}
  {const m=body.match(/\b(full[- ]time|part[- ]time|contract(?:or)?|freelance|internship|temporary)\b/i);if(m)set('employmentType',nice(m[1]),'text');}
  {const m=body.match(/\b(fully remote|100% remote|remote|hybrid|on[- ]?site)\b/i);if(m)set('workplace',nice(m[1]),'text');}
  return {...out,url:location.href,pageTitle:document.title,structured:posts.length>0,from};
@@ -271,7 +271,7 @@ function jobFactsFromText(raw){
  {const m=first.match(/^(.{3,90}?)\s+(?:at|@)\s+([^|–—·]{2,60}?)(?:\s*(?:[|–—·]| - ).*)?$/);if(m&&!/[.!?]$/.test(first)){set('title',m[1],'text');set('company',m[2],'text');}}
  if(first.length>=3&&first.length<=100&&first.split(' ').length<=12&&!/[.!?:]$/.test(first)&&!/^https?:/.test(first)&&!/^(?:about|job description|description|overview|who we are|responsibilities|requirements)\b/i.test(first))set('title',first,'text');
  {const m=text.match(/\b([A-Z][\w&.'-]*(?: [A-Z][\w&.'-]*){0,4}) is (?:hiring|looking for|seeking|searching for|recruiting)\b/)||text.match(/(?:^|\n)\s*About ([A-Z][\w&.'-]*(?: [A-Z][\w&.'-]*){0,4})\s*(?:\n|$)/)||text.match(/\b(?:join|joining) ([A-Z][\w&.'-]*(?: [A-Z][\w&.'-]*){0,3}) as\b/);if(m&&!/^(?:The|We|Our|This|Us|You|Company|Client|Team)$/.test(m[1]))set('company',m[1],'text');}
- {const cur='(?:[$€£₱¥₹]|\\b(?:USD|EUR|GBP|PHP|CAD|AUD|SGD|INR)\\b\\s?)',amt='\\d[\\d,.]*\\s?[kK]?',unit='(?:\\s?(?:\\/|per|an?)\\s?(?:hour|hr|month|mo|year|yr|annum|week|day))';const m=text.match(new RegExp(cur+amt+'\\s?(?:-|–|—|to)\\s?'+cur+'?'+amt+unit+'?','i'))||text.match(new RegExp(cur+amt+unit,'i'));if(m)set('salary',m[0],'text');}
+ {const cur='(?:[$€£₱¥₹]|\\b(?:USD|EUR|GBP|PHP|CAD|AUD|SGD|INR)\\b\\s?)',amt='\\d[\\d,.]*\\s?[kK]?',unit='(?:\\s?(?:\\/|per|an?)\\s?(?:hour|hr|month|mo|year|yr|annum|week|day))';const price=/\b(?:subscription|subscribe|upgrade|membership|pricing|free trial|before you pay|you pay|billed|part of (?:pro|premium|plus))\b/i,pay=re=>[...text.matchAll(re)].find(m=>!price.test(text.slice(Math.max(0,m.index-160),m.index).split(/[.!?](?:\s|(?=[A-Z]))|\n/).pop()+m[0]+text.slice(m.index+m[0].length,m.index+m[0].length+60).split(/[.!?](?:\s|(?=[A-Z]))|\n/)[0]));const m=pay(new RegExp(cur+amt+'\\s?(?:-|–|—|to)\\s?'+cur+'?'+amt+unit+'?','gi'))||pay(new RegExp(cur+amt+unit,'gi'));if(m)set('salary',m[0],'text');}
  {const m=text.match(/\b(full[- ]time|part[- ]time|contract(?:or)?|freelance|internship|temporary)\b/i);if(m)set('employmentType',nice(m[1]),'text');}
  {const m=text.match(/\b(fully remote|100% remote|remote|work from home|hybrid|on[- ]?site)\b/i);if(m)set('workplace',nice(m[1]),'text');}
  return {...out,description:text.slice(0,30000),source:'jd',from:{...from,description:'jd'}};
