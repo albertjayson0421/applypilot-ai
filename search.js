@@ -20,13 +20,21 @@ function finderPhrase(text){const prose=w=>w.filter(y=>/^(?:the|a|an|and|or|to|o
 // A job board's own Apply link (same site as the posting, e.g. board.com/jobs/x/apply): it passes through the board to the employer,
 // and Chrome does not let the panel read where it lands. Not on the employer's own site or an application system, where it is the form.
 function finderRelay(url,base,company){try{const u=new URL(url),b=new URL(base),h=b.hostname.replace(/^www\./,'');if(u.hostname.replace(/^www\./,'')!==h||finderHostIn(h,FINDER_ATS))return false;const slugs=finderCompanySlugs(company),flat=finderNorm(h.split('.').slice(0,-1).join(' ')).replace(/ /g,'');return slugs.length>0&&!slugs.some(g=>flat.includes(g));}catch{return false;}}
+// "System Analyst at Banco Plata (Remote) | Aprica", "Analyst — Banco Plata · ITA Jobs": the company, then a separator and a site name that is not the company.
+function finderCopyTitle(title,company){const t=String(title||''),co=finderCompany(company);if(co.length<3)return false;const m=t.match(/^(.*\S)\s+[|·•]\s+([^|·•]{2,40})$/)||t.match(/^(.*\S)\s+[–—-]\s+([^–—-]{2,30})$/);if(!m)return false;const head=' '+finderNorm(m[1])+' ',site=finderNorm(m[2]);return head.includes(' '+co+' ')&&!!site&&!site.includes(co)&&!co.includes(site)&&!/^(?:careers?|jobs?|career page|join us|apply|hiring|work with us|open positions|vacancies)$/.test(site);}
 function finderLocation(loc){const one=[loc].flat().find(Boolean);if(!one)return '';if(typeof one==='string')return one.slice(0,80);const a=one.address||one;if(typeof a==='string')return a.slice(0,80);return [a.addressLocality,a.addressRegion,typeof a.addressCountry==='object'?a.addressCountry?.name:a.addressCountry].filter(x=>typeof x==='string'&&x).join(', ').slice(0,80);}
 // Deterministic evidence for one candidate URL: no network, no AI.
 function finderSignals(job,x,mode){
  const u=new URL(x.url),host=u.hostname.replace(/^www\./,''),path=u.pathname.toLowerCase();
- const ats=finderHostIn(host,FINDER_ATS),board=!ats&&finderHostIn(host,FINDER_BOARDS);
  const slugs=finderCompanySlugs(job.company),flat=s=>finderNorm(s).replace(/ /g,'');
- const employerHost=!ats&&!board&&slugs.some(g=>flat(host.split('.').slice(0,-1).join(' ')).includes(g));
+ const ats=finderHostIn(host,FINDER_ATS),hostHasCo=slugs.some(g=>flat(host.split('.').slice(0,-1).join(' ')).includes(g));
+ // A site that is not on the list of job boards but titles the page "<job> at <company> … | <its own name>" shows a copy of the posting.
+ // The address may hold only part of a long company name (bancoplata.mx, plata.careers for "Banco Plata, S.A., …"): then it is not called a copy.
+ const labels=host.split('.').slice(0,-1).map(flat).filter(l=>l.length>=4&&!/^(?:www|jobs?|careers?|apply|hiring|talent|work|boards?|recruit(?:ing|ment)?)$/.test(l)),two=flat(finderCompany(job.company).split(' ').slice(0,2).join(' '));
+ const partCo=labels.some(l=>slugs.some(g=>g.includes(l)))||(two.length>=6&&flat(host).includes(two));
+ const copy=!ats&&!hostHasCo&&!partCo&&finderCopyTitle(x.title,job.company);
+ const board=!ats&&(finderHostIn(host,FINDER_BOARDS)||copy);
+ const employerHost=!ats&&!board&&hostHasCo;
  const companyInUrl=slugs.some(g=>flat(host+path).includes(g));
  const head=finderNorm(x.title+' '+(()=>{try{return decodeURIComponent(path);}catch{return path;}})().replace(/[-_/+.]/g,' ')),body=finderNorm([x.content,String(x.raw||'').slice(0,3000)].join(' '));
  const words=[...new Set(finderNorm(String(job.title).replace(/\([^)]*\)/g,' ')).split(' ').filter(w=>w.length>1&&!/^(and|the|for|with|of|in|at|to)$/.test(w)))];
@@ -125,7 +133,8 @@ async function searchJob(mode,signal,deep=false){
  // Harvest actual links in indexed content, never fabricate application paths.
  for(const x of [...pool.values()])for(const l of directApplicationLinks(x.raw+' '+x.content))add({url:l.url,title:x.title,label:l.label,content:'Application link found in '+x.url+' '+x.content,raw:'',sourceURL:x.url,harvested:true});
  log(pool.size+' unique URLs discovered.');
- const priority=r=>mode==='application'?(r.kind==='application'?12:r.kind==='employer posting'?8:r.kind==='listing'?-8:0):(r.kind==='application'?-12:0);
+ // A job open now on the employer's own job list (exact title) comes before every copy, whatever score the model gave the copy.
+ const priority=r=>mode==='application'?(r.x.board?.exact&&r.x.board.trusted&&!r.closed?40:0)+(r.kind==='application'?12:r.kind==='employer posting'?8:r.kind==='listing'?-8:0):(r.kind==='application'?-12:0);
  const order=list=>list.sort((a,b)=>(b.score+priority(b))-(a.score+priority(a))||a.x.url.localeCompare(b.x.url));
  if(mode==='application'&&page.gated&&!finderJob){const g=document.createElement('div');g.className='memory-record finder-gated';say('The application link is behind sign-in',g,'strong');say('This site shows the Apply link only after you sign in. Sign in on the site, open the posting again and search again: the link is then read from the Apply button. The results below come from the web search alone.',g);root.append(g);}
  if(mode==='application'&&page.locked&&!finderJob){const g=document.createElement('div');g.className='memory-record finder-gated';say('This site keeps the application link locked',g,'strong');say('The page offers the Apply link only after you unlock it (a membership or sign-up on this site), so it could not be read from the page. The results below come from the web search and the job list of the employer.',g);root.append(g);}

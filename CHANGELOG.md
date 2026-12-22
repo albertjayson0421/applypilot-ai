@@ -708,3 +708,9 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - Job Finder: an employer job list seen in the search results is also read when the text of that result names the company, not only its title (reported for Banco Plata, S.A., Institución de Banca Múltiple: its Greenhouse list is called "platacard", the search returned other jobs from it, and the wanted job was open on that list but was not found).
 - A list is still not read when its search result names the company nowhere, even if it holds a job with the same title.
 - Catch job details: a price that the reader would pay (a job board's own subscription, "part of Pro, from $2.99 a week") is no longer read as the salary. The pay of the job is still read when the page states it.
+
+
+### v0.5.36
+
+- Job Finder: a job open now on the employer's own job list (same title) is always ranked above copies of the posting on other sites, whatever score the AI check gives a copy. Reported for Banco Plata: aprica.com.ng, another job board's copy, was picked as the best application link with a score of 90.
+- Job Finder: a page titled "<job> at <company> ... | <other site name>" (or "<job> - <company> - <other site name>") on a site whose address does not hold the company name is treated as a job board copy, also when that site is not on the list of known job boards. It is still shown, but never as the application link. Pages of application systems, and sites whose address holds the company name or part of it, are never called copies.
