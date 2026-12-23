@@ -724,3 +724,8 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 
 ### v0.5.39
 - Scan: a field is required when its own question title (the label, legend or heading whose text is the question, with no other field in between) has a "required" class (Ashby "_required_…", "Mui-required") or a * drawn by CSS ::after or ::before, or when its group has aria-required. "not-required" classes and titles that say optional are not. Ashby (Hire Hangar): the country, English level and other radio questions are now required, as the page shows.
+
+### v0.5.40
+- Every answer can be changed after generating or filling: date pickers, native date and time boxes, single tick boxes and sensitive questions no longer stay locked when the site already has a value or ApplyPilot filled one. Edit the card, tick Approve for filling and fill again. Only a file stays as it is (a tailored file can still swap it). Sensitive questions are still filled only when you tick them.
+- Fill: a custom dropdown that already shows a value is changed when you approved the change, instead of being skipped as "existing value".
+- Scan: the card of an answered tick box shows Checked, and number, date and time boxes show the value the site has, so the card starts from what is on the site.

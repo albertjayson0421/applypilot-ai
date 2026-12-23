@@ -1940,11 +1940,31 @@ async function pageAgent(mode, ...agentArgs) {
               ? group.some((x) => x.checked)
                 ? String(group.findIndex((x) => x.checked))
                 : ''
-              : sliderMoved(el)
-                ? el.value
-                : !options.length && ['text', 'email', 'tel', 'url', 'textarea'].includes(type)
-                  ? String(el.value || '').trim()
-                  : '',
+              : type === 'checkbox'
+                ? el.checked || el.getAttribute('aria-checked') === 'true'
+                  ? 'true'
+                  : ''
+                : sliderMoved(el)
+                  ? el.value
+                  : !options.length &&
+                      [
+                        'text',
+                        'email',
+                        'tel',
+                        'url',
+                        'textarea',
+                        'number',
+                        'search',
+                        'date',
+                        'time',
+                        'month',
+                        'week',
+                        'datetime-local',
+                      ].includes(type)
+                    ? String(el.value || '').trim()
+                    : type === 'contenteditable'
+                      ? String(el.textContent || '').trim()
+                      : '',
         // A slider: its limits tell the panel and the model which numbers it takes.
         ...(el.type === 'range'
           ? { range: { min: el.min === '' ? 0 : Number(el.min), max: el.max === '' ? 100 : Number(el.max), step: Number(el.step) || 1 } }
@@ -3733,7 +3753,7 @@ async function pageAgent(mode, ...agentArgs) {
         );
       const current = norm(e.value || e.getAttribute('aria-valuetext')) || shownNow();
       if (current === wanted) return 'Filled';
-      if (current && !/^(?:select|choose|please select|start typing)(?: an? option)?[.\s…-]*$/i.test(current))
+      if (!a.overwrite && current && !/^(?:select|choose|please select|start typing)(?: an? option)?[.\s…-]*$/i.test(current))
         return 'Skipped existing value';
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       const options = () => {
@@ -4338,28 +4358,10 @@ function manualOpen(f) {
 function sensitiveOpen(f) {
   return fillSensitive && f.manual && f.type !== 'file';
 }
+// Every answer can be changed after it was generated or filled (v0.5.40): a value already on the site, or one ApplyPilot filled,
+// is replaced when the user edits the card and ticks Approve again. Only a file stays as it is (a tailored file can still swap it).
 function replaceable(f) {
-  return (
-    !!f.existing &&
-    !f.datePicker &&
-    (f.type === 'checkbox-group'
-      ? f.options.length > 0
-      : !f.manual &&
-        [
-          'text',
-          'email',
-          'tel',
-          'url',
-          'number',
-          'range',
-          'search',
-          'textarea',
-          'select-one',
-          'combobox',
-          'radio',
-          'button-group',
-        ].includes(f.type))
-  );
+  return !!f.existing && f.type !== 'file' && (f.type !== 'checkbox-group' || f.options.length > 0);
 }
 // A drafted or saved answer for a slider becomes a number the slider can take ("8 years" → 8; above the top → the top).
 function sliderValue(f, text) {
