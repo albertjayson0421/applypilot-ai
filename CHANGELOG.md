@@ -714,3 +714,7 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 
 - Job Finder: a job open now on the employer's own job list (same title) is always ranked above copies of the posting on other sites, whatever score the AI check gives a copy. Reported for Banco Plata: aprica.com.ng, another job board's copy, was picked as the best application link with a score of 90.
 - Job Finder: a page titled "<job> at <company> ... | <other site name>" (or "<job> - <company> - <other site name>") on a site whose address does not hold the company name is treated as a job board copy, also when that site is not on the list of known job boards. It is still shown, but never as the application link. Pages of application systems, and sites whose address holds the company name or part of it, are never called copies.
+
+### v0.5.37
+- Tailoring: a long answer with real line breaks inside the text (a cover letter with blank lines), a comma before } or ], or a quotation mark that was not escaped is repaired in code and read, instead of failing as "broken JSON" (no extra AI request).
+- When the answer still cannot be read, the status log and problem report say why JSON.parse refused it, without quoting the answer.

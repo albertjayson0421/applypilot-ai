@@ -70,6 +70,47 @@ function tailorFirstObject(text) {
   }
   return '';
 }
+// Repairs the faults models make most often in long JSON answers: real line breaks or tabs inside a string (a cover letter
+// with blank lines), a comma before } or ], and a quotation mark inside a string that was not escaped (one that is not
+// followed by , : } or ] cannot end the string).
+function tailorRepairJson(text) {
+  let out = '',
+    str = false,
+    esc = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (str) {
+      if (esc) {
+        esc = false;
+        out += c;
+      } else if (c === '\\') {
+        esc = true;
+        out += c;
+      } else if (c === '"') {
+        const next = text.slice(i + 1).match(/^\s*(.)/);
+        if (!next || /[,:}\]]/.test(next[1])) {
+          str = false;
+          out += c;
+        } else out += '\\"';
+      } else if (c === '\n') out += '\\n';
+      else if (c === '\r') out += text[i + 1] === '\n' ? '' : '\\n';
+      else if (c === '\t') out += '\\t';
+      else if (c < ' ') out += '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0');
+      else out += c;
+    } else if (c === '"') {
+      str = true;
+      out += c;
+    } else if (c === ',' && /^\s*[}\]]/.test(text.slice(i + 1))) continue;
+    else out += c;
+  }
+  return out;
+}
+// Why JSON.parse refused the answer, without the answer's own text (newer Chrome quotes a piece of it in the message).
+const tailorJsonReason = (e) =>
+  String((e && e.message) || e)
+    .replace(/,?\s*"[^]*"\s*is not valid JSON/, ' (not valid JSON)')
+    .replace(/"[^"]{0,200}"/g, '…')
+    .slice(0, 160);
 function parseTailored(raw) {
   let data;
   const text = String(raw)
@@ -77,14 +118,26 @@ function parseTailored(raw) {
     .replace(/```\s*$/, '');
   try {
     data = JSON.parse(text);
-  } catch {
+  } catch (e0) {
     // Models sometimes add a comment or a second object after the answer: take the first complete object.
+    // Then try the same with the common faults repaired.
     const first = tailorFirstObject(text);
-    if (!first) throw Error('Tailoring: the model did not return JSON');
-    try {
-      data = JSON.parse(first);
-    } catch {
-      throw Error('Tailoring: the model returned broken JSON; click again to retry');
+    const repaired = tailorRepairJson(text);
+    const tries = [first, repaired, tailorFirstObject(repaired), first && tailorRepairJson(first)].filter(Boolean);
+    if (!first && !tailorFirstObject(repaired)) throw Error('Tailoring: the model did not return JSON');
+    let reason = tailorJsonReason(e0);
+    for (const t of tries) {
+      try {
+        data = JSON.parse(t);
+        break;
+      } catch (e) {
+        if (t === first) reason = tailorJsonReason(e);
+      }
+    }
+    if (data === undefined) {
+      const err = Error('Tailoring: the model returned broken JSON; click again to retry');
+      err.detail = reason;
+      throw err;
     }
   }
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error('Tailoring: unexpected answer from the model');

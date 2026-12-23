@@ -269,7 +269,14 @@ async function tailorFiles(profile, settings, signal, approve = false) {
           if (!/did not return JSON|broken JSON/.test(e.message)) throw e;
           signal.throwIfAborted();
           // For the problem report: which format fault it was and how long the answer was (the answer itself is not kept).
-          logStatus('Wrong format: ' + String(e.message).slice(0, 120) + ' · answer of ' + answerLength + ' characters');
+          logStatus(
+            'Wrong format: ' +
+              String(e.message).slice(0, 120) +
+              (e.detail ? ' · ' + e.detail : '') +
+              ' · answer of ' +
+              answerLength +
+              ' characters',
+          );
           status('The model did not answer in the expected format; asking once more…');
           draft = await write();
         }
@@ -280,6 +287,7 @@ async function tailorFiles(profile, settings, signal, approve = false) {
       } catch (e) {
         signal.throwIfAborted();
         tailored = null;
+        if (e.detail) logStatus('Wrong format again: ' + e.detail);
         return fallback(
           'Tailoring failed (' +
             String(e.summary || e.message).slice(0, 300) +
