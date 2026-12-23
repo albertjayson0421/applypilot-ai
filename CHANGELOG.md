@@ -729,3 +729,7 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - Every answer can be changed after generating or filling: date pickers, native date and time boxes, single tick boxes and sensitive questions no longer stay locked when the site already has a value or ApplyPilot filled one. Edit the card, tick Approve for filling and fill again. Only a file stays as it is (a tailored file can still swap it). Sensitive questions are still filled only when you tick them.
 - Fill: a custom dropdown that already shows a value is changed when you approved the change, instead of being skipped as "existing value".
 - Scan: the card of an answered tick box shows Checked, and number, date and time boxes show the value the site has, so the card starts from what is on the site.
+
+### v0.5.41
+
+- A job search page no longer shows its result controls as questions: "Sort by", "Results per page" and any box inside a search region (role=search) get no card and are not opened during the scan (careers.joinhgs.com showed one "Sort by" card).

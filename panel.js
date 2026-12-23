@@ -1007,6 +1007,21 @@ async function pageAgent(mode, ...agentArgs) {
     const token = crypto.randomUUID();
     const out = [];
     const seen = new Set();
+    // Controls of a list of results (job search pages): "Sort by", "Results per page", or anything inside a search region. They change
+    // what the page lists and are never a question of an application, so they get no card and are never opened.
+    const listControl = (q, e) => {
+      if (
+        /^(?:sort(?:ed)?(?:\s+(?:by|order|results(?:\s+by)?))?|order\s+by|(?:show\s+)?(?:\d+\s+)?(?:results|items|jobs|rows|entries|records)?\s*per\s+page|page\s+size)$/i.test(
+          String(q || '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .replace(/[\s:*]+$/, ''),
+        )
+      )
+        return true;
+      for (let a = e; a; a = a.parentElement || a.getRootNode?.()?.host) if (a.matches?.('[role=search],search')) return true;
+      return false;
+    };
     // Phone country/dial-code pickers (e.g. intl-tel-input) belong to the phone field: never a separate question.
     const phoneCountry = (e) => {
       if (!e || e.matches('input:not([role=combobox]),textarea') || e.labels?.length) return false;
@@ -2203,6 +2218,7 @@ async function pageAgent(mode, ...agentArgs) {
         if ((!q || placeholder(q) || q === shown) && old && old.type === 'combobox' && !placeholder(old.question) && old.question !== shown)
           q = old.question;
         if (!q || placeholder(q) || q === shown || q.length > 500) continue;
+        if (!old && listControl(q, e)) continue;
         if (!old && out.some((f) => f.question === q && ['combobox', 'select-one', 'select-multiple'].includes(f.type))) continue;
         if (old && old.type !== 'combobox') continue;
         // Some sites build the option list only when the dropdown is first opened: open it once to read the options, then close it again. Never selects.
@@ -2658,6 +2674,8 @@ async function pageAgent(mode, ...agentArgs) {
           )
       )
         out.splice(i, 1);
+    for (let i = out.length - 1; i >= 0; i--)
+      if (listControl(out[i].question, document.querySelector('[data-applypilot^="' + out[i].id + '-"]'))) out.splice(i, 1);
     // A required mark the page draws with CSS (Ashby: class "_required_…" on the question title, the * added by ::after) or names only
     // in the title's class ("Mui-required"): the field's own title is the label, legend or heading whose text is the question, inside a
     // container that holds no other field.
