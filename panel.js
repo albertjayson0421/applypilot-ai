@@ -1639,6 +1639,14 @@ async function pageAgent(mode, ...agentArgs) {
       const nearLabel = (x) => {
         // The search box inside a select's own widget (Select2 and similar) is part of the same field, not a second one.
         const own = x.tagName === 'SELECT' ? enhanced.get(x) : null;
+        // Help text just before the box ("Please choose the country you will spend…") is kept only as a last choice: the field's own
+        // label often sits one level higher (Ashby: <label for> pointing at an id the box does not have, then the help text, then the box).
+        const helpText = (e) =>
+          /(?:^|[\s_-])(?:[\w-]*description[\w-]*|[\w-]*-?help(?:er)?(?:-?text)?|hint|instructions?|caption|sub-?title)(?:$|[\s_-])/i.test(
+            String(e.className?.baseVal ?? e.className ?? '') + ' ' + (e.id || ''),
+          ) ||
+          (e.id && (x.getAttribute('aria-describedby') || '').split(/\s+/).includes(e.id));
+        let help = '';
         for (let a = x.parentElement, depth = 0; a && depth < 6; a = a.parentElement, depth++) {
           if (
             [
@@ -1661,10 +1669,12 @@ async function pageAgent(mode, ...agentArgs) {
             !genericUpload(prev, x) &&
             a.previousElementSibling.getClientRects().length &&
             !a.previousElementSibling.querySelector('input,textarea,select,button')
-          )
-            return prev;
+          ) {
+            if (!helpText(a.previousElementSibling)) return prev;
+            help ||= prev;
+          }
         }
-        return '';
+        return help;
       };
       const hostLabel = (x) => {
         const h = componentLabel(x, (t) => genericUpload(t, x));

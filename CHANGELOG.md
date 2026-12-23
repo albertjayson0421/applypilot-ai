@@ -718,3 +718,6 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 ### v0.5.37
 - Tailoring: a long answer with real line breaks inside the text (a cover letter with blank lines), a comma before } or ], or a quotation mark that was not escaped is repaired in code and read, instead of failing as "broken JSON" (no extra AI request).
 - When the answer still cannot be read, the status log and problem report say why JSON.parse refused it, without quoting the answer.
+
+### v0.5.38
+- Scan: help text just before a box (an element whose class or id says description, help, hint or instructions, or that the box names in aria-describedby) is no longer taken as the question when the field's own label sits one level higher. Ashby (Hire Hangar): "What country will you be located in?" instead of "Please choose the country you will spend more than 50% of your time in…". Help text is still used when nothing better is found.
