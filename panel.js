@@ -2638,6 +2638,51 @@ async function pageAgent(mode, ...agentArgs) {
           )
       )
         out.splice(i, 1);
+    // A required mark the page draws with CSS (Ashby: class "_required_…" on the question title, the * added by ::after) or names only
+    // in the title's class ("Mui-required"): the field's own title is the label, legend or heading whose text is the question, inside a
+    // container that holds no other field.
+    {
+      const txt = (v) =>
+        String(v || '')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .replace(/\s*\*$/, '')
+          .toLowerCase();
+      const requiredClass = /(?:^|[\s_-])(?<!not[_-])(?<!non[_-])required(?:$|[\s_-])/i;
+      const drawnStar = (h) => {
+        for (const p of ['::after', '::before'])
+          try {
+            const c = getComputedStyle(h, p).content;
+            if (c && c !== 'none' && c !== 'normal' && /^["']?\s*\*\s*["']?$/.test(c)) return true;
+          } catch {}
+        return false;
+      };
+      for (const f of out) {
+        if (f.required) continue;
+        const members = [...document.querySelectorAll('[data-applypilot^="' + f.id + '-"]')];
+        const e = members[0];
+        if (!e) continue;
+        const q = txt(f.question);
+        if (!q) continue;
+        for (let a = e.parentElement, d = 0; a && d < 8 && a !== document.body && a.tagName !== 'FORM'; a = a.parentElement, d++) {
+          if ([...a.querySelectorAll('[data-applypilot]')].some((x) => !x.getAttribute('data-applypilot').startsWith(f.id + '-'))) break;
+          if (a.getAttribute('aria-required') === 'true' && a.matches('fieldset,[role=group],[role=radiogroup]')) {
+            f.required = true;
+            break;
+          }
+          const title = [
+            ...a.querySelectorAll('label,legend,h1,h2,h3,h4,h5,h6,[role=heading],[class*=label i],[class*=title i],[class*=question i]'),
+          ].find((h) => !members.some((m) => h.contains(m)) && txt(h.innerText || h.textContent) === q);
+          if (!title) continue;
+          if (
+            !/\boptional\b/i.test(title.textContent || '') &&
+            (requiredClass.test(String(title.className?.baseVal ?? title.className ?? '')) || drawnStar(title))
+          )
+            f.required = true;
+          break;
+        }
+      }
+    }
     // Repeated fields (work experience 1, 2, 3…; from/to month and year): same-named fields are told apart by the name of the block they sit in, else by the text that describes them, else by their position.
     {
       const txt = (v) =>

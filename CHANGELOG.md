@@ -721,3 +721,6 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 
 ### v0.5.38
 - Scan: help text just before a box (an element whose class or id says description, help, hint or instructions, or that the box names in aria-describedby) is no longer taken as the question when the field's own label sits one level higher. Ashby (Hire Hangar): "What country will you be located in?" instead of "Please choose the country you will spend more than 50% of your time in…". Help text is still used when nothing better is found.
+
+### v0.5.39
+- Scan: a field is required when its own question title (the label, legend or heading whose text is the question, with no other field in between) has a "required" class (Ashby "_required_…", "Mui-required") or a * drawn by CSS ::after or ::before, or when its group has aria-required. "not-required" classes and titles that say optional are not. Ashby (Hire Hangar): the country, English level and other radio questions are now required, as the page shows.
