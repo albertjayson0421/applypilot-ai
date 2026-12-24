@@ -772,3 +772,14 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - Scan: v0.5.45 still hid a question about languages when the whole application stands in the page header and has nothing but dropdowns. As long as nothing shows that the application is somewhere else, a header with more in it than the language menu counts as the application.
 - Scan: Yes / No questions and other choices built with Radix (shadcn/ui) are listed. Their round buttons have no text, the answers are in the labels beside them, and those were not read: the whole question was missing.
 - Fill: a plain radio box that also carries role="radio" is reported as filled, not as "Radio state not verified", and an answer that is there already is not replaced without an approved change.
+
+### v0.5.47
+
+- Scan: round button choices (Radix, shadcn/ui) with a help text between the question and the answers are listed under the question, not under the help text. Sensitive questions are recognised there again.
+- Scan: several choices on one page that use the same ids are all listed, each with its own answers ("Yes / No", not "Yes Yes / No No").
+- Scan: a plain radio box with role="radio" and an aria-label that is answered already is no longer shown as empty.
+- Scan and fill: answers that the site has switched off are not offered, and a switched-off first answer no longer blocks the fill.
+- Scan: a choice in a fieldset is listed once, not twice, and its first answer no longer includes the question.
+- Scan: plain radio boxes whose question is ordinary text above them are listed under that question; "Select one option." and "Select all that apply." are not taken for a question, also for tick boxes.
+- Scan: a real question about languages is no longer hidden when the application stands in the page header and another dropdown mentions a search.
+- Scan: the language menu of the site is left out in more places: on steps with nothing to type in, on pages that only show a job or an upload, in a small form of its own, beside a country list, a theme switch, a log-in or a job search with CV upload, and when the application stands in the footer or a second header. In any doubt it is still listed.
