@@ -766,3 +766,9 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - Fill: an approved answer reaches a language question that the site has drawn anew since the scan.
 - Dropdowns that draw their arrow as a character (Radix: "English ▼"): the arrow is no longer read as a part of the answer, and a filled one is reported as filled.
 - Problem report: the copy of the page marks a language menu that was left out and says the language of the page.
+
+### v0.5.46
+
+- Scan: v0.5.45 still hid a question about languages when the whole application stands in the page header and has nothing but dropdowns. As long as nothing shows that the application is somewhere else, a header with more in it than the language menu counts as the application.
+- Scan: Yes / No questions and other choices built with Radix (shadcn/ui) are listed. Their round buttons have no text, the answers are in the labels beside them, and those were not read: the whole question was missing.
+- Fill: a plain radio box that also carries role="radio" is reported as filled, not as "Radio state not verified", and an answer that is there already is not replaced without an approved change.

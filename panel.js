@@ -1439,9 +1439,14 @@ async function pageAgent(mode, ...agentArgs) {
       const says = (t) => /[\p{L}\p{N}]/u.test(t);
       // Drawn for a person: not the hidden half of a dropdown (a 1px list, a box without a use).
       const drawn = (x) => x.getAttribute('aria-hidden') !== 'true' && [...x.getClientRects()].some((r) => r.width > 2 && r.height > 2);
+      // Another control than the menu itself with its hidden half.
+      const another = (x, mine) =>
+        !mine.some((o) => o && (o === x || o.contains(x) || x.contains(o))) &&
+        !/^(?:hidden|submit|button|reset|image)$/.test(x.matches('input') ? x.type : '') &&
+        drawn(x);
       // The page's own header, navigation or footer around e. A form, a card or a popup can have a header and a footer, too: those belong to
       // the application.
-      const pageBar = (e) => {
+      const pageBar = (e, mine) => {
         let bar = e.closest(BAR);
         for (let up; bar && (up = bar.parentElement?.closest(BAR));) bar = up;
         const part = e.closest([MAIN, POPUP, 'article'].join());
@@ -1455,39 +1460,50 @@ async function pageAgent(mode, ...agentArgs) {
         // It can stand in the footer and still belong to the form above (form="apply").
         const form = (sourceOf(e) || e).form || e.closest('form');
         if (form && !bar.contains(form) && !form.contains(bar)) return false;
-        // The boxes people type in. A header that holds the application itself is no bar of the page; a search, a log-in or a newsletter is.
+        const finds = (x) => {
+          const f = x.closest('[class*=search i],[id*=search i],form[action*=search i]');
+          return !!(
+            x.matches('[type=search],[role=searchbox]') ||
+            x.closest('[role=search],search') ||
+            (f && bar.contains(f)) ||
+            /search|keyword/i.test([x.placeholder, x.getAttribute('aria-label'), x.name, x.id].join(' '))
+          );
+        };
+        // The boxes people type in. A header with the application itself in it is no bar of the page; one with a log-in or a newsletter is.
         const boxes = [...document.querySelectorAll('input,textarea')].filter(
           (x) =>
             x.type === 'file' ||
             (drawn(x) &&
-              !/^(?:submit|button|reset|image|search|password|checkbox|radio)$/.test(x.type) &&
-              !x.matches('[role=combobox],[role=searchbox],[aria-autocomplete],[aria-haspopup]') &&
-              !x.closest('[role=search],search,[role=combobox]') &&
-              !/search|keyword/i.test([x.placeholder, x.getAttribute('aria-label'), x.name, x.id].join(' '))),
+              !/^(?:submit|button|reset|image|password|checkbox|radio)$/.test(x.type) &&
+              !x.matches('[role=combobox],[aria-autocomplete],[aria-haspopup]') &&
+              !x.closest('[role=combobox]') &&
+              !finds(x)),
         );
-        const own = boxes.filter((x) => {
-            const find = x.closest('[class*=search i],[id*=search i],form[action*=search i]');
-            return bar.contains(x) && !(find && bar.contains(find));
-          }),
-          rest = boxes.filter((x) => !bar.contains(x));
-        if (
-          own.length > 1 ||
-          own.some((x) => x.matches('textarea,[type=file],[type=tel]') || (form && bar.contains(form) && form.contains(x))) ||
-          (own.length && !rest.length)
-        )
-          return false;
-        // Without a role: the form or <main> stands somewhere else, or the bar has the logo that leads to the start page.
+        const own = boxes.filter((x) => bar.contains(x)),
+          rest = boxes.filter((x) => !x.closest(BAR)),
+          inside = form && bar.contains(form);
+        if (own.length > 1 || own.some((x) => x.matches('textarea,[type=file],[type=tel]') || (inside && form.contains(x)))) return false;
+        // Every question of the page, also dropdowns and choices, without the arrow button of a box.
+        const asks = [
+          ...document.querySelectorAll(
+            'input,textarea,select,[role=combobox],[aria-haspopup=listbox],[role=radio],[role=checkbox],[contenteditable=true]',
+          ),
+        ].filter((x) => another(x, mine) && !finds(x) && !(x.matches('button[aria-haspopup]') && x.tabIndex < 0 && !says(words(x))));
+        // Nothing to type in outside: a step with only dropdowns. A header with more in it than this menu can be that step.
+        if (!rest.length && (inside || asks.some((x) => bar.contains(x)))) return false;
         const main = document.querySelector(MAIN),
           elsewhere = rest.filter((x) => {
             const home = x.closest(MAIN) || x.form || x.closest('form');
             return home && !home.contains(bar);
           });
-        return !!(
-          role ||
-          bar.querySelector('nav,[role=navigation]') ||
-          (rest.length ? elsewhere.length * 2 > rest.length : main && !main.contains(bar)) ||
-          (bar.matches('header') &&
-            [...bar.querySelectorAll('a[href]')].some((x) => x.querySelector('img,svg') || /^\/?$/.test(x.getAttribute('href'))))
+        // Its role says it, or the form or <main> stands somewhere else.
+        if (role || (rest.length ? elsewhere.length * 2 > rest.length : main && !main.contains(bar))) return true;
+        // It holds the navigation, or the logo that leads to the start page, and the questions stand outside of it.
+        return (
+          asks.some((x) => !x.closest(BAR)) &&
+          (!!bar.querySelector('nav,[role=navigation]') ||
+            (bar.matches('header') &&
+              [...bar.querySelectorAll('a[href]')].some((x) => x.querySelector('img,svg') || /^\/?$/.test(x.getAttribute('href')))))
         );
       };
       // "English", "EN · English", "Français (Canada)", "简体中文": a language by its own or its English name. A code alone says less.
@@ -1542,13 +1558,7 @@ async function pageAgent(mode, ...agentArgs) {
           for (let a = e.parentElement; a && all.length < 3 && !a.matches(['html,body', MAIN, POPUP].join()); a = a.parentElement) {
             const others = [
               ...a.querySelectorAll('input,select,textarea,[role=combobox],[aria-haspopup],[aria-expanded],[contenteditable=true]'),
-            ].some(
-              (x) =>
-                ![e, source, widget, ...own].some((o) => o && (o === x || o.contains(x) || x.contains(o))) &&
-                !/^(?:hidden|submit|button|reset|image)$/.test(x.matches('input') ? x.type : '') &&
-                drawn(x) &&
-                (!x.matches('button,[role=button]') || says(words(x))),
-            );
+            ].some((x) => another(x, [e, source, widget, ...own]) && (!x.matches('button,[role=button]') || says(words(x))));
             if (others) break;
             all.push(a);
           }
@@ -1615,7 +1625,7 @@ async function pageAgent(mode, ...agentArgs) {
             !(value === 'code' && (!name || name === shown))
           )
             return false;
-          if (!pageBar(e)) return false;
+          if (!pageBar(e, [e, source, widget])) return false;
         }
         menus.add(e);
         // An earlier version may have listed it. The new mark is for the page copy of a problem report.
@@ -1923,7 +1933,9 @@ async function pageAgent(mode, ...agentArgs) {
         (e) =>
           radioRefText(radioRefs(e).filter((id) => !refs.includes(id))) ||
           radioText(e.getAttribute('aria-label') || e.textContent) ||
-          radioText(e.innerText || e.getAttribute('label')),
+          radioText(e.innerText || e.getAttribute('label')) ||
+          // A round button without a text, its answer in the <label> beside or around it (Radix, shadcn/ui).
+          radioText(e.matches('input') ? '' : [...(e.labels || [])].map((l) => l.innerText || l.textContent).join(' ')),
       );
       if (labels.some((x) => !x)) continue;
       const id = token + '-' + out.length;
@@ -4339,15 +4351,16 @@ async function pageAgent(mode, ...agentArgs) {
     }
     // Radio groups built from role=radio elements.
     async function fillAriaRadio(a, e, els) {
-      const x = els[Number(a.value)];
-      if (x?.getAttribute('aria-checked') === 'true' || x?.querySelector('input:checked')) return 'Filled';
-      if (!a.overwrite && els.some((x) => x.getAttribute('aria-checked') === 'true')) return 'Skipped existing radio';
+      const x = els[Number(a.value)],
+        // A plain radio box can carry the role, too.
+        on = (x) => !!x && (x.checked === true || x.getAttribute('aria-checked') === 'true' || !!x.querySelector('input:checked'));
+      if (on(x)) return 'Filled';
+      if (!a.overwrite && els.some(on)) return 'Skipped existing radio';
       if (!x || x.getAttribute('aria-disabled') === 'true') return 'Invalid radio';
       (x.querySelector('label') || x).click();
       await new Promise((r) => setTimeout(r, 150));
       if (!x.isConnected) await refresh();
-      const y = locate(a.id)[Number(a.value)];
-      return y && (y.getAttribute('aria-checked') === 'true' || y.querySelector('input:checked')) ? 'Filled' : 'Radio state not verified';
+      return on(locate(a.id)[Number(a.value)]) ? 'Filled' : 'Radio state not verified';
     }
     // A list of checkboxes under one question: set exactly the wanted ticks.
     async function fillCheckboxGroup(a, e, els) {
