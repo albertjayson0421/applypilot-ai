@@ -758,3 +758,11 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 ### v0.5.44
 
 - Scan: the menu that switches the language of the job site itself (Personio, in the page header: "Select language, current: English") is no longer listed as a question, and Scan form does not open it. It is recognised by its name, its markup or the language it shows, and by its place in the header, navigation or footer or apart from the form. Questions about languages in the application stay, also one that is simply called "Language".
+
+### v0.5.45
+
+- Scan: v0.5.44 could hide real questions together with the language menu of a job site (for example "Preferred language" between dropdowns that are buttons, in the header or footer of a card or a form, as the only question of a step, or with several languages chosen). The rule is new: left out is only a menu in the page's own header, navigation or footer, and one that calls itself a language switcher. In any doubt it is listed.
+- Scan: language menus that were still listed are left out now: built with MUI, Radix, Headless UI, react-select, Ant Design, Select2 or Tom Select, beside a search box, a list of countries or a newsletter, called "Languages", shown as "Norsk", "简体中文" or "SE", and on a page that an older version had scanned. The arrow button beside such a box is not opened either.
+- Fill: an approved answer reaches a language question that the site has drawn anew since the scan.
+- Dropdowns that draw their arrow as a character (Radix: "English ▼"): the arrow is no longer read as a part of the answer, and a filled one is reported as filled.
+- Problem report: the copy of the page marks a language menu that was left out and says the language of the page.

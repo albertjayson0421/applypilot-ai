@@ -978,6 +978,7 @@ function snapshotForm(secrets = [], picked = []) {
           getComputedStyle(o).display !== 'contents'
         )
           c.setAttribute('data-ap-hidden', '');
+        if (o.hasAttribute('data-applypilot-menu')) c.setAttribute('data-ap-left-out', 'language menu of the site');
         for (const at of [...c.attributes]) {
           const n = at.name.toLowerCase();
           if (/^on|^data-applypilot/.test(n) || n === 'srcdoc' || n === 'srcset' || (n === 'src' && tag !== 'IFRAME'))
@@ -1028,7 +1029,15 @@ function snapshotForm(secrets = [], picked = []) {
     html = forms && forms.length <= LIMIT ? '<body>' + forms + '</body>' : html.slice(0, LIMIT);
     truncated = true;
   }
-  return { url: scrub(location.href), title: clean(document.title), html, bytes: html.length, truncated, shadowHosts };
+  return {
+    url: scrub(location.href),
+    title: clean(document.title),
+    lang: document.documentElement.lang,
+    html,
+    bytes: html.length,
+    truncated,
+    shadowHosts,
+  };
 }
 // Embedded application forms (iframes): a cheap probe finds frames with form controls; only those are fully scanned and the frame with most fields wins.
 function frameProbe() {
@@ -1166,6 +1175,8 @@ async function pageAgent(mode, ...agentArgs) {
       );
   };
   // The popup a dropdown names as its own, and everything that now stands on the page as a popup.
+  // "English ▼": an arrow that a dropdown draws as a character is no part of its value.
+  const noArrow = (t) => String(t || '').replace(/[\s▲△▴▵▼▽▾▿⏶⏷⌃⌄˄˅🔼🔽]+$/u, '');
   const popupsOf = (e) =>
     [...new Set(['aria-controls', 'aria-owns'].flatMap((a) => (e.getAttribute(a) || '').split(/\s+/)).filter(Boolean))]
       .map((id) => document.getElementById(id))
@@ -1414,86 +1425,205 @@ async function pageAgent(mode, ...agentArgs) {
       return false;
     };
     // The menu that switches the language of the site itself ("Select language, current: English") is no question either, and choosing in
-    // it loads the page anew: it gets no card and is never opened. Its name, its markup or the language it shows tells what it is, and it
-    // stands in the header, navigation or footer of the page, or before or after all fields without a label that can be seen. Among the
-    // fields of the form it is a question.
-    const siteLanguage = (e) => {
-      if (
-        !e.matches('select,button,[role=button],[role=combobox]') ||
-        e.hasAttribute('data-applypilot') ||
-        e.required ||
-        e.getAttribute('aria-required') === 'true'
-      )
-        return false;
+    // it loads the page anew: it gets no card and is never opened. Left out is only a menu in the page's own header, navigation or footer,
+    // and one that calls itself a language switcher. In any doubt it is a question: a card too many does no harm, a missing question does.
+    const siteLanguage = (() => {
+      const BAR = 'header,nav,footer,[role=banner],[role=navigation],[role=contentinfo]',
+        MAIN = 'main,[role=main]',
+        POPUP = 'dialog,[role=dialog],[role=alertdialog],[aria-modal=true]';
       const clean = (v) =>
-          String(v || '')
-            .replace(/\s+/g, ' ')
-            .trim(),
-        words = (v) => ' ' + clean(String(v || '').replace(/[^\p{L}\p{N}]+/gu, ' ')).toLowerCase() + ' ';
-      const labelText = (l) => {
-        const c = l.cloneNode(true);
-        c.querySelectorAll('select,button,input,[role=combobox],svg,style,script').forEach((x) => x.remove());
-        return c.textContent;
-      };
-      const refs = (e.getAttribute('aria-labelledby') || '')
-        .split(/\s+/)
-        .map((id) => id && document.getElementById(id))
-        .filter((x) => x && x !== e && !e.contains(x));
-      const name = clean(
-        refs.map((x) => x.textContent).join(' ') ||
-          e.getAttribute('aria-label') ||
-          [...(e.labels || [])].map(labelText).join(' ') ||
-          e.getAttribute('title'),
-      );
-      const named =
-        /^(?:(?:select|choose|change|switch|set|pick) (?:(?:a|the|your|another|site|page|website|display) ){0,2}(?:language|locale)|(?:(?:site|page|website|display|interface|current) )?(?:language|locale)(?: (?:selector|selection|switcher|picker|chooser|menu|settings?))?) ?(?:$|[:,;])/i.test(
-          name,
+        String(v || '')
+          .replace(/\s+/g, ' ')
+          .trim();
+      const words = (x) => clean(x.innerText || x.textContent);
+      const says = (t) => /[\p{L}\p{N}]/u.test(t);
+      // Drawn for a person: not the hidden half of a dropdown (a 1px list, a box without a use).
+      const drawn = (x) => x.getAttribute('aria-hidden') !== 'true' && [...x.getClientRects()].some((r) => r.width > 2 && r.height > 2);
+      // The page's own header, navigation or footer around e. A form, a card or a popup can have a header and a footer, too: those belong to
+      // the application.
+      const pageBar = (e) => {
+        let bar = e.closest(BAR);
+        for (let up; bar && (up = bar.parentElement?.closest(BAR));) bar = up;
+        const part = e.closest([MAIN, POPUP, 'article'].join());
+        if (!bar || (part && bar.contains(part))) return false;
+        const around = (x) => x.parentElement?.closest([MAIN, POPUP, 'article,section,aside,fieldset,form,[role=form]'].join());
+        // Its role says that it is the page's.
+        const role = e.closest('nav,[role=navigation],[role=banner],[role=contentinfo]');
+        // One form around the whole page (ASP.NET) has the page's <main> in it, too.
+        const holder = around(bar);
+        if (holder && !(holder.matches('form') && (role || holder.querySelector(MAIN)) && !around(holder))) return false;
+        // It can stand in the footer and still belong to the form above (form="apply").
+        const form = (sourceOf(e) || e).form || e.closest('form');
+        if (form && !bar.contains(form) && !form.contains(bar)) return false;
+        // The boxes people type in. A header that holds the application itself is no bar of the page; a search, a log-in or a newsletter is.
+        const boxes = [...document.querySelectorAll('input,textarea')].filter(
+          (x) =>
+            x.type === 'file' ||
+            (drawn(x) &&
+              !/^(?:submit|button|reset|image|search|password|checkbox|radio)$/.test(x.type) &&
+              !x.matches('[role=combobox],[role=searchbox],[aria-autocomplete],[aria-haspopup]') &&
+              !x.closest('[role=search],search,[role=combobox]') &&
+              !/search|keyword/i.test([x.placeholder, x.getAttribute('aria-label'), x.name, x.id].join(' '))),
         );
-      const other = 'input:not([type=hidden]),select,textarea,[role=combobox],[contenteditable=true]';
-      let marked = false;
-      for (let a = e, d = 0; a && d < 4 && !marked && (a === e || a.querySelectorAll(other).length <= 1); a = a.parentElement, d++)
-        marked = ['class', 'id', 'name', 'data-testid'].some((n) =>
-          /(?:^|[^a-z])(?:lang(?:uage)?s?|locales?|i18n)[^a-z]?(?:switch|select|pick|choos|chang|toggl|drop|menu)|(?:^|[^a-z])(?:switch|select|choose|change)[^a-z]?(?:lang(?:uage)?|locale)(?![a-z])/.test(
-            (a.getAttribute(n) || '').replace(/([a-z\d])([A-Z])/g, '$1-$2').toLowerCase(),
+        const own = boxes.filter((x) => {
+            const find = x.closest('[class*=search i],[id*=search i],form[action*=search i]');
+            return bar.contains(x) && !(find && bar.contains(find));
+          }),
+          rest = boxes.filter((x) => !bar.contains(x));
+        if (
+          own.length > 1 ||
+          own.some((x) => x.matches('textarea,[type=file],[type=tel]') || (form && bar.contains(form) && form.contains(x))) ||
+          (own.length && !rest.length)
+        )
+          return false;
+        // Without a role: the form or <main> stands somewhere else, or the bar has the logo that leads to the start page.
+        const main = document.querySelector(MAIN),
+          elsewhere = rest.filter((x) => {
+            const home = x.closest(MAIN) || x.form || x.closest('form');
+            return home && !home.contains(bar);
+          });
+        return !!(
+          role ||
+          bar.querySelector('nav,[role=navigation]') ||
+          (rest.length ? elsewhere.length * 2 > rest.length : main && !main.contains(bar)) ||
+          (bar.matches('header') &&
+            [...bar.querySelectorAll('a[href]')].some((x) => x.querySelector('img,svg') || /^\/?$/.test(x.getAttribute('href'))))
+        );
+      };
+      // "English", "EN · English", "Français (Canada)", "简体中文": a language by its own or its English name. A code alone says less.
+      const CODES = (
+        'en de fr es it pt nl pl cs sk da sv no nb fi et lv lt hu ro bg el tr uk ru sr hr sl sq mk ca eu gl is ga cy zh zh-Hans zh-Hant ja ko vi ' +
+        'th id ms fil hi bn ta ur fa ar he sw ka hy az kk mn km'
+      ).split(' ');
+      let names = null;
+      const languageShown = (text) => {
+        if (!text || text.length > 60) return '';
+        names ??= new Set(
+          CODES.flatMap((c) =>
+            [c, 'en'].map((as) => {
+              try {
+                return new Intl.DisplayNames([as], { type: 'language' }).of(c).toLowerCase();
+              } catch {
+                return '';
+              }
+            }),
+          ).filter(Boolean),
+        );
+        const parts = text
+          .replace(/[(（[].*?[)）\]]/g, '|')
+          .split(/[^\p{L}\p{M}\s]+/u)
+          .map((x) => clean(x))
+          .filter(Boolean);
+        if (parts.some((x) => names.has(x.replace(/^[a-z]{2} | [a-z]{2}$/gi, '').toLowerCase()))) return 'name';
+        const bits = parts.join(' ').split(' ');
+        return bits.every((x) => /^[a-z]{2}$/i.test(x)) && (/^[A-Z]{2}$/.test(bits[0]) || CODES.includes(bits[0])) ? 'code' : '';
+      };
+      // "Language", "Locale", and the same word on a page in another language.
+      const WORD =
+        /(?:^|[^\p{L}])(?:languages?|locales?|langues?|idiomas?|lingu[ae]|limb[aăi]|(?:sprach|taal|språk|sprog|kieli|język|jazyk|nyelv|язык|мов)\p{L}*)(?!\p{L})|言語|语言|語言|언어/iu;
+      const menus = new Set();
+      return (e) => {
+        e.removeAttribute('data-applypilot-menu');
+        const typing = e.matches('input');
+        if (
+          e.matches('textarea,[contenteditable=true],[role=checkbox],[role=radio]') ||
+          (typing && !e.matches('[role=combobox],[aria-haspopup],[aria-autocomplete]') && !e.closest('[role=combobox]')) ||
+          e.required ||
+          e.multiple ||
+          e.getAttribute('aria-required') === 'true' ||
+          popupsOf(e).some((p) => p.getAttribute('aria-multiselectable') === 'true')
+        )
+          return false;
+        // The wrappers of e, up to the first that holds another control.
+        const source = sourceOf(e),
+          widget = enhanced.get(e);
+        const wraps = (...own) => {
+          const all = [];
+          for (let a = e.parentElement; a && all.length < 3 && !a.matches(['html,body', MAIN, POPUP].join()); a = a.parentElement) {
+            const others = [
+              ...a.querySelectorAll('input,select,textarea,[role=combobox],[aria-haspopup],[aria-expanded],[contenteditable=true]'),
+            ].some(
+              (x) =>
+                ![e, source, widget, ...own].some((o) => o && (o === x || o.contains(x) || x.contains(o))) &&
+                !/^(?:hidden|submit|button|reset|image)$/.test(x.matches('input') ? x.type : '') &&
+                drawn(x) &&
+                (!x.matches('button,[role=button]') || says(words(x))),
+            );
+            if (others) break;
+            all.push(a);
+          }
+          return all;
+        };
+        // The arrow button beside the box of such a menu is a part of it.
+        if (
+          !typing &&
+          !says(words(e)) &&
+          [...menus].some(
+            (m) =>
+              m.matches('input') &&
+              (popupsOf(m).some((p) => popupsOf(e).includes(p)) ||
+                wraps(m).some((a) => a.contains(m) && (m.closest(BAR)?.contains(a) ?? e.tabIndex < 0))),
+          )
+        )
+          return true;
+        const refs = (e.getAttribute('aria-labelledby') || '')
+          .split(/\s+/)
+          .map((id) => id && document.getElementById(id))
+          .filter((x) => x && x !== e && !e.contains(x));
+        const labels = [...((source || e).labels || [])].map((l) => {
+          const c = l.cloneNode(true);
+          c.querySelectorAll('select,button,input,[role=combobox],svg,style,script').forEach((x) => x.remove());
+          return c.textContent;
+        });
+        const name = clean(
+            refs.map((x) => x.textContent).join(' ') || e.getAttribute('aria-label') || labels.join(' ') || e.getAttribute('title'),
+          ),
+          near = wraps();
+        // "LocaleSwitcher_selectTrigger" and "language-switcher" in one spelling.
+        const marks = [e, source, ...near].filter(Boolean).flatMap((x) =>
+          ['class', 'id', 'name', 'data-testid'].map((n) =>
+            (x.getAttribute(n) || '')
+              .replace(/([a-z\d])([A-Z])/g, '$1-$2')
+              .replace(/[^A-Za-z\d]+/g, '-')
+              .toLowerCase(),
           ),
         );
-      // It shows the language of the page: "English", "EN", "en-US", "Deutsch" on a page with lang="de".
-      const shown = clean(e.tagName === 'SELECT' ? e.selectedOptions[0]?.text : e.value || e.innerText || e.textContent),
-        lang = (document.documentElement.getAttribute('lang') || '').toLowerCase().split(/[-_]/)[0];
-      const called = (as) => {
-        try {
-          return new Intl.DisplayNames([as], { type: 'language' }).of(lang);
-        } catch {
-          return '';
+        const switcher =
+          /^(?:switch|change) (?:(?:the|your|site|page|website|display) )*language\b|^(?:(?:site|page|website|display) )?language switch(?:er)?\b/i.test(
+            name,
+          ) ||
+          marks.some((m) =>
+            /(?:^|-)(?:lang|languages?|locales?)-switch(?:er)?(?:-|$)|goog-te-combo|google-translate|gt-selector|pll-switcher|wpml-ls|weglot/.test(
+              m,
+            ),
+          );
+        if (!switcher) {
+          if (!e.closest(BAR)) return false;
+          const shown = clean(
+              e.matches('select')
+                ? e.selectedOptions[0]?.text
+                : typing
+                  ? e.value || near.map(words).find(Boolean)
+                  : e.innerText || e.textContent,
+            ),
+            value = languageShown(shown);
+          if (
+            !WORD.test(name + ' ' + shown) &&
+            !marks.some((m) => /(?:^|-)(?:langs?|languages?|locales?|i18n)(?:-|$)/.test(m)) &&
+            value !== 'name' &&
+            languageShown(name) !== 'name' &&
+            !(value === 'code' && (!name || name === shown))
+          )
+            return false;
+          if (!pageBar(e)) return false;
         }
+        menus.add(e);
+        // An earlier version may have listed it. The new mark is for the page copy of a problem report.
+        for (const n of ['data-applypilot', 'data-applypilot-dropdown']) e.removeAttribute(n);
+        e.setAttribute('data-applypilot-menu', '');
+        return true;
       };
-      const shows =
-        /^[a-z]{2,3}$/.test(lang) &&
-        shown.length <= 60 &&
-        (new RegExp('^ ' + lang + '(?: [a-z]{2,4})? $').test(words(shown)) ||
-          [called(lang), called('en')].some((n) => n && words(shown).includes(words(n))));
-      if (!named && !marked && !shows) return false;
-      const LANDMARK = 'header,nav,footer,[role=banner],[role=navigation],[role=contentinfo]',
-        mark = e.closest(LANDMARK),
-        form = e.closest('form');
-      const fields = [...document.querySelectorAll(other)].filter(
-        (x) =>
-          x !== e &&
-          !e.contains(x) &&
-          !x.contains(e) &&
-          !/^(?:submit|button|reset|image|search)$/.test(x.type) &&
-          x.getClientRects().length &&
-          !x.closest('[role=search],search'),
-      );
-      const asked = fields.filter((x) => !x.closest(LANDMARK)),
-        inForm = !!form && fields.some((x) => form.contains(x));
-      if (mark && !fields.some((x) => mark.contains(x))) return !inForm || (shows && (named || marked));
-      const apart = !(asked.some((x) => x.compareDocumentPosition(e) & 4) && asked.some((x) => e.compareDocumentPosition(x) & 4)),
-        // Only a picture (a globe, a flag), so its value cannot be read.
-        icon = !shown && !e.matches('select,input'),
-        labelled = [...refs, ...(e.labels || [])].some((x) => x.getClientRects().length);
-      return !inForm && !labelled && apart && ((shows && (named || marked)) || (icon && named && marked));
-    };
+    })();
     // Phone country/dial-code pickers (e.g. intl-tel-input) belong to the phone field: never a separate question.
     const phoneCountry = (e) => {
       if (!e || e.matches('input:not([role=combobox]),textarea') || e.labels?.length) return false;
@@ -2755,7 +2885,7 @@ async function pageAgent(mode, ...agentArgs) {
           (sourceOf(e) && !ariaWidget(enhanced.get(sourceOf(e))))
         )
           continue;
-        const shown = clean(e.getAttribute('aria-valuetext') || e.innerText || e.textContent).replace(/^(.+?)(?: \1)+$/, '$1');
+        const shown = noArrow(clean(e.getAttribute('aria-valuetext') || e.innerText || e.textContent)).replace(/^(.+?)(?: \1)+$/, '$1');
         const roots = popupsOf(e);
         const optionEls = [...new Set([...rowsOf(roots), ...e.querySelectorAll('[role=option]')])];
         const options = optionEls
@@ -4304,7 +4434,7 @@ async function pageAgent(mode, ...agentArgs) {
         norm(
           box.querySelector('[class*=single-value],[class*=singleValue],[class*=selection-item]:not([class*=placeholder])')?.textContent,
         );
-      const textOf = (x) => norm(x?.value || x?.getAttribute('aria-valuetext') || x?.innerText || x?.textContent);
+      const textOf = (x) => norm(noArrow(x?.value || x?.getAttribute('aria-valuetext') || x?.innerText || x?.textContent));
       const current = norm(e.value || e.getAttribute('aria-valuetext')) || shownNow();
       // A button that shows the answer already is left alone: in some lists choosing the same row again clears it.
       const chosen = () => (e && box ? chipsOf(e, box, a.question).map(norm) : []);
