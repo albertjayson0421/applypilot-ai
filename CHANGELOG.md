@@ -733,3 +733,10 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 ### v0.5.41
 
 - A job search page no longer shows its result controls as questions: "Sort by", "Results per page" and any box inside a search region (role=search) get no card and are not opened during the scan (careers.joinhgs.com showed one "Sort by" card).
+
+### v0.5.42
+
+- Dropdowns that are a button opening a popup with "Type or select an option" (Typeform, Radix and cmdk popovers) are found: their options are read by opening the popup once during the scan, and filling types the answer into the popup's search box when the list shows options only after typing (topflightapps Typeform "Which role are you applying to?" was not detected).
+- A question whose label sits in the block above the box is read from that label, without a question number shown beside it ("9 Which role…" became "Which role…").
+- Generating answers repairs line breaks and stray quotation marks inside an answer, a comma before ] or }, and one answer sent as an object instead of a list, instead of losing the batch as "Invalid batch JSON".
+- Review fixes: a list inside one answer object is not taken as the whole batch; a * beside the label (not inside it) still makes the question required; the popup search step types only into a text or search box and clears it when no option matches.

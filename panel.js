@@ -1149,7 +1149,7 @@ async function pageAgent(mode, ...agentArgs) {
         .replace(/\s+/g, ' ');
       return (
         !t ||
-        /^(?:(?:please )?(?:select|choose)(?: (?:an? )?(?:option|value|answer|item|one|resume|résumé|cv))?|start typing|no answer|not selected|no selection|resumator no selection)$/.test(
+        /^(?:(?:please )?(?:(?:type|search|enter) or )?(?:select|choose)(?: or (?:type|search))?(?: (?:an? )?(?:option|value|answer|item|one|resume|résumé|cv))?|start typing|no answer|not selected|no selection|resumator no selection)$/.test(
           t,
         )
       );
@@ -2135,7 +2135,7 @@ async function pageAgent(mode, ...agentArgs) {
           .replace(/\s+/g, ' ');
         return (
           !t ||
-          /^(?:(?:please )?(?:select|choose)(?: (?:an? )?(?:option|value|answer|item|one|resume|résumé|cv))?|start typing|no answer|not selected|no selection|resumator no selection)$/.test(
+          /^(?:(?:please )?(?:(?:type|search|enter) or )?(?:select|choose)(?: or (?:type|search))?(?: (?:an? )?(?:option|value|answer|item|one|resume|résumé|cv))?|start typing|no answer|not selected|no selection|resumator no selection)$/.test(
             t,
           )
         );
@@ -2203,7 +2203,13 @@ async function pageAgent(mode, ...agentArgs) {
           for (let a = e, depth = 0; !q && a && depth < 5; a = a.parentElement, depth++) {
             const prev = a.previousElementSibling;
             const l = a.parentElement?.querySelector('label,legend,[class*=label i]');
+            // The block above holding a <label> (Typeform: question number, then the label): the label is the question.
+            const own = prev && !prev.querySelector('input,select,textarea,button') ? prev.querySelectorAll('label') : [];
             const candidate =
+              (own.length === 1 && clean(own[0].innerText || own[0].textContent)
+                ? clean(own[0].innerText || own[0].textContent) +
+                  (/\*/.test(prev.textContent) && !/\*/.test(own[0].textContent) ? ' *' : '')
+                : '') ||
               clean(prev && !prev.querySelector('input,select,textarea,button') ? prev.innerText || prev.textContent : '') ||
               clean(l && !e.contains(l) ? l.innerText || l.textContent : '');
             if (candidate && candidate !== shown && !placeholder(candidate) && candidate.length <= 500) {
@@ -2224,7 +2230,8 @@ async function pageAgent(mode, ...agentArgs) {
         // Some sites build the option list only when the dropdown is first opened: open it once to read the options, then close it again. Never selects.
         if (
           !options.length &&
-          e.matches('[role=combobox],[aria-haspopup=listbox]') &&
+          (e.matches('[role=combobox],[aria-haspopup=listbox]') ||
+            (e.matches('[aria-haspopup=dialog]') && placeholder(shown) && !!shown)) &&
           e.getAttribute('aria-expanded') === 'false' &&
           lazyOpens < 40 &&
           Date.now() - lazyStart < 6000
@@ -2339,7 +2346,7 @@ async function pageAgent(mode, ...agentArgs) {
           .replace(/\s+/g, ' ');
         return (
           !t ||
-          /^(?:(?:please )?(?:select|choose)(?: (?:an? )?(?:option|value|answer|item|one|resume|résumé|cv))?|start typing|no answer|not selected|no selection|resumator no selection)$/.test(
+          /^(?:(?:please )?(?:(?:type|search|enter) or )?(?:select|choose)(?: or (?:type|search))?(?: (?:an? )?(?:option|value|answer|item|one|resume|résumé|cv))?|start typing|no answer|not selected|no selection|resumator no selection)$/.test(
             t,
           )
         );
@@ -3325,7 +3332,7 @@ async function pageAgent(mode, ...agentArgs) {
         .replace(/\s+/g, ' ');
       return (
         !t ||
-        /^(?:(?:please )?(?:select|choose)(?: (?:an? )?(?:option|value|answer|item|one|resume|résumé|cv))?|start typing|no answer|not selected|no selection|resumator no selection)$/.test(
+        /^(?:(?:please )?(?:(?:type|search|enter) or )?(?:select|choose)(?: or (?:type|search))?(?: (?:an? )?(?:option|value|answer|item|one|resume|résumé|cv))?|start typing|no answer|not selected|no selection|resumator no selection)$/.test(
           t,
         )
       );
@@ -3901,6 +3908,32 @@ async function pageAgent(mode, ...agentArgs) {
           if (m.length === 1) {
             match = m[0];
             break;
+          }
+        }
+      }
+      // A trigger button whose popup has its own search box (Typeform, cmdk/Radix "Type or select an option"): type the answer there.
+      if (!match && e.tagName !== 'INPUT' && !globalThis.__applypilotStop) {
+        const search = [e.getAttribute('aria-controls'), e.getAttribute('aria-owns')]
+          .filter(Boolean)
+          .join(' ')
+          .split(/\s+/)
+          .map((id) => id && document.getElementById(id))
+          .filter(Boolean)
+          .flatMap((r) => [...r.querySelectorAll('input[type=text],input[type=search],input:not([type]),input[role=combobox]')])
+          .find((x) => !x.disabled && !x.readOnly && x.getClientRects().length);
+        if (search) {
+          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+          search.focus();
+          setter.call(search, a.value.trim());
+          search.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+          for (let i = 0; i < 30 && !match; i++) {
+            await wait(100);
+            match = choose(options());
+          }
+          if (match) loaded = true;
+          else if (search.isConnected) {
+            setter.call(search, '');
+            search.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
           }
         }
       }
@@ -6836,13 +6869,30 @@ async function generate(auto = false, signal, retryOnly = false, autoRetried = f
     signal.throwIfAborted();
     let parsed;
     const raw = result.trim().replace(/^```(?:json)?\s*|\s*```$/gi, '');
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
+    // Line breaks or a stray quotation mark inside a long answer, a comma before ] or }, or one object instead of a list
+    // (a batch of one) are repaired as in tailoring, instead of losing the whole batch.
+    {
       const start = raw.indexOf('['),
         end = raw.lastIndexOf(']');
-      if (start >= 0 && end > start) parsed = JSON.parse(raw.slice(start, end + 1));
-      else throw Error('Invalid batch JSON');
+      // The text from [ to ] is the list only when no { comes before it; otherwise it is an array inside one answer.
+      const brace = raw.indexOf('{');
+      const list = start >= 0 && end > start && (brace < 0 || start < brace) ? raw.slice(start, end + 1) : '';
+      // The repair helpers come from tailor.js (loaded before this file); without them only plain parsing is tried.
+      const fix = typeof tailorRepairJson === 'function' ? tailorRepairJson : () => '',
+        first = typeof tailorFirstObject === 'function' ? tailorFirstObject : () => '';
+      const tries = [raw, list, list && fix(list), fix(raw), first(raw), first(fix(raw))];
+      const answers = (v) =>
+        !!v && typeof v === 'object' && (!Array.isArray(v) || v.every((x) => x && typeof x === 'object' && !Array.isArray(x)));
+      for (const t of tries.filter(Boolean)) {
+        try {
+          const v = JSON.parse(t);
+          if (answers(v)) {
+            parsed = v;
+            break;
+          }
+        } catch {}
+      }
+      if (parsed === undefined) throw Error('Invalid batch JSON');
     }
     if (Array.isArray(parsed?.answers)) parsed = parsed.answers;
     if (!Array.isArray(parsed)) parsed = [parsed];
