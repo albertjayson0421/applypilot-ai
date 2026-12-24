@@ -1413,6 +1413,87 @@ async function pageAgent(mode, ...agentArgs) {
       for (let a = e; a; a = a.parentElement || a.getRootNode?.()?.host) if (a.matches?.('[role=search],search')) return true;
       return false;
     };
+    // The menu that switches the language of the site itself ("Select language, current: English") is no question either, and choosing in
+    // it loads the page anew: it gets no card and is never opened. Its name, its markup or the language it shows tells what it is, and it
+    // stands in the header, navigation or footer of the page, or before or after all fields without a label that can be seen. Among the
+    // fields of the form it is a question.
+    const siteLanguage = (e) => {
+      if (
+        !e.matches('select,button,[role=button],[role=combobox]') ||
+        e.hasAttribute('data-applypilot') ||
+        e.required ||
+        e.getAttribute('aria-required') === 'true'
+      )
+        return false;
+      const clean = (v) =>
+          String(v || '')
+            .replace(/\s+/g, ' ')
+            .trim(),
+        words = (v) => ' ' + clean(String(v || '').replace(/[^\p{L}\p{N}]+/gu, ' ')).toLowerCase() + ' ';
+      const labelText = (l) => {
+        const c = l.cloneNode(true);
+        c.querySelectorAll('select,button,input,[role=combobox],svg,style,script').forEach((x) => x.remove());
+        return c.textContent;
+      };
+      const refs = (e.getAttribute('aria-labelledby') || '')
+        .split(/\s+/)
+        .map((id) => id && document.getElementById(id))
+        .filter((x) => x && x !== e && !e.contains(x));
+      const name = clean(
+        refs.map((x) => x.textContent).join(' ') ||
+          e.getAttribute('aria-label') ||
+          [...(e.labels || [])].map(labelText).join(' ') ||
+          e.getAttribute('title'),
+      );
+      const named =
+        /^(?:(?:select|choose|change|switch|set|pick) (?:(?:a|the|your|another|site|page|website|display) ){0,2}(?:language|locale)|(?:(?:site|page|website|display|interface|current) )?(?:language|locale)(?: (?:selector|selection|switcher|picker|chooser|menu|settings?))?) ?(?:$|[:,;])/i.test(
+          name,
+        );
+      const other = 'input:not([type=hidden]),select,textarea,[role=combobox],[contenteditable=true]';
+      let marked = false;
+      for (let a = e, d = 0; a && d < 4 && !marked && (a === e || a.querySelectorAll(other).length <= 1); a = a.parentElement, d++)
+        marked = ['class', 'id', 'name', 'data-testid'].some((n) =>
+          /(?:^|[^a-z])(?:lang(?:uage)?s?|locales?|i18n)[^a-z]?(?:switch|select|pick|choos|chang|toggl|drop|menu)|(?:^|[^a-z])(?:switch|select|choose|change)[^a-z]?(?:lang(?:uage)?|locale)(?![a-z])/.test(
+            (a.getAttribute(n) || '').replace(/([a-z\d])([A-Z])/g, '$1-$2').toLowerCase(),
+          ),
+        );
+      // It shows the language of the page: "English", "EN", "en-US", "Deutsch" on a page with lang="de".
+      const shown = clean(e.tagName === 'SELECT' ? e.selectedOptions[0]?.text : e.value || e.innerText || e.textContent),
+        lang = (document.documentElement.getAttribute('lang') || '').toLowerCase().split(/[-_]/)[0];
+      const called = (as) => {
+        try {
+          return new Intl.DisplayNames([as], { type: 'language' }).of(lang);
+        } catch {
+          return '';
+        }
+      };
+      const shows =
+        /^[a-z]{2,3}$/.test(lang) &&
+        shown.length <= 60 &&
+        (new RegExp('^ ' + lang + '(?: [a-z]{2,4})? $').test(words(shown)) ||
+          [called(lang), called('en')].some((n) => n && words(shown).includes(words(n))));
+      if (!named && !marked && !shows) return false;
+      const LANDMARK = 'header,nav,footer,[role=banner],[role=navigation],[role=contentinfo]',
+        mark = e.closest(LANDMARK),
+        form = e.closest('form');
+      const fields = [...document.querySelectorAll(other)].filter(
+        (x) =>
+          x !== e &&
+          !e.contains(x) &&
+          !x.contains(e) &&
+          !/^(?:submit|button|reset|image|search)$/.test(x.type) &&
+          x.getClientRects().length &&
+          !x.closest('[role=search],search'),
+      );
+      const asked = fields.filter((x) => !x.closest(LANDMARK)),
+        inForm = !!form && fields.some((x) => form.contains(x));
+      if (mark && !fields.some((x) => mark.contains(x))) return !inForm || (shows && (named || marked));
+      const apart = !(asked.some((x) => x.compareDocumentPosition(e) & 4) && asked.some((x) => e.compareDocumentPosition(x) & 4)),
+        // Only a picture (a globe, a flag), so its value cannot be read.
+        icon = !shown && !e.matches('select,input'),
+        labelled = [...refs, ...(e.labels || [])].some((x) => x.getClientRects().length);
+      return !inForm && !labelled && apart && ((shows && (named || marked)) || (icon && named && marked));
+    };
     // Phone country/dial-code pickers (e.g. intl-tel-input) belong to the phone field: never a separate question.
     const phoneCountry = (e) => {
       if (!e || e.matches('input:not([role=combobox]),textarea') || e.labels?.length) return false;
@@ -1957,6 +2038,7 @@ async function pageAgent(mode, ...agentArgs) {
         (el.getAttribute('aria-hidden') === 'true' && !enh && !(el.type === 'file' && el.parentElement?.getClientRects().length)) ||
         honeypot(el) ||
         phoneCountry(el) ||
+        siteLanguage(el) ||
         uploaderHidden(el) ||
         el.closest('.react-datepicker,.react-datepicker-popper,.flatpickr-calendar,.ant-picker-dropdown,.pika-single,.ui-datepicker')
       )
@@ -2669,6 +2751,7 @@ async function pageAgent(mode, ...agentArgs) {
           e.matches('input,select,textarea') ||
           e.querySelector('select,input:not([type=hidden]),textarea') ||
           phoneCountry(e) ||
+          siteLanguage(e) ||
           (sourceOf(e) && !ariaWidget(enhanced.get(sourceOf(e))))
         )
           continue;

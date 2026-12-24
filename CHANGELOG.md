@@ -754,3 +754,7 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - Generating answers: the answers are found among the model's reasoning, remarks or several objects, and a draft from its reasoning is not used. An answer that can only be read in part (code with unescaped quotation marks) is asked for again instead of being cut off. When one question of a batch is refused, its card says why and the others keep their answers.
 - Knowledge: the answer to "Which role are you applying to?" and similar questions about the job applied for is not saved, and an answer saved earlier is not reused for another job. "How did you hear about this position?" and the like are still remembered.
 - Problem report: your answers are also removed where the site shows them outside text boxes (dropdown buttons, chosen rows, ticks, messages for screen readers), where the site copies typed text into the page (React), and in ApplyPilot's own notes and messages. Reports of earlier versions can contain them.
+
+### v0.5.44
+
+- Scan: the menu that switches the language of the job site itself (Personio, in the page header: "Select language, current: English") is no longer listed as a question, and Scan form does not open it. It is recognised by its name, its markup or the language it shows, and by its place in the header, navigation or footer or apart from the form. Questions about languages in the application stay, also one that is simply called "Language".
