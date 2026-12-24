@@ -11,7 +11,20 @@ function learningCandidate(f,value,m){const v=String(value||'').trim();if(!v||v.
 // Answer memory (v0.4.59): answers the user approved and filled are saved locally and reused for the same question on later forms.
 // Choices are saved by option label, so they map onto another site's option list. Job-specific questions and uploads are never saved.
 const answerKey=q=>String(q).toLowerCase().replace(/\((?:required|optional)\)/g,' ').replace(/[^\p{L}\p{N}+#]+/gu,' ').trim().slice(0,400);
-const jobSpecificQuestion=q=>/cover letter|why (?:do|would|are|did|have) you|why (?:this|our|us|we)\b|what (?:attracts|excites|interests|draws|motivates)|interest(?:ed)? in|today'?s date|^\W*date\W*$|captcha|verification code|password|anything else|additional (?:information|comments|notes)/i.test(String(q));
+// Questions that ask which job this application is for ("Which role are you applying to?", "Position applied for", "Job reference number"):
+// the answer belongs to one job. Questions that only mention the position ("How did you hear about this position?") stay reusable.
+const appliedJobRules=(()=>{
+  const job='(?:job|role|position|vacancy|opening|post|posting|opportunity|team|department|location|office|program|programme|title)(?:s|es)?',apply='appl(?:y|ying|ied|ication)';
+  return [
+    '\\b(?:which|what)\\b(?: [\\w\'/-]+){0,4} '+job+'\\b.*\\b(?:'+apply+'|interested|consider(?:ed|ing)?)\\b',
+    '^(?:please )?(?:(?:select|choose|pick|enter|indicate|specify|state|confirm|list|name|tell us) )?(?:(?:the|a|your|which|what) )?(?:[\\w/-]+ ){0,3}'+job+'(?: ?/ ?[\\w-]+)? (?:(?:that|which) )?(?:(?:you(?:\'re| are| wish| want| would like|\'d like)?|i(?:\'m| am)?|being) )?(?:to )?'+apply+'(?: (?:for|to))?$',
+    '^(?:i(?:\'m| am) )?applying (?:for|to)\\b',
+    '^(?:(?:the|your|desired|preferred|open|available|target) )?(?:role|position|job|vacancy|job opening|open position)s?(?: (?:title|name|desired|sought|of interest))?$',
+    '\\b(?:job|requisition|vacancy|posting|position)(?: (?:id|code|number|no|ref|reference|req))+\\b'
+  ].map(r=>new RegExp(r));
+})();
+const appliedJobQuestion=q=>{const t=String(q).toLowerCase().replace(/[’`]/g,"'").replace(/\((?:required|optional|s)\)|[*]/g,'').replace(/\s+/g,' ').trim().replace(/[\s?.:]+$/,'');return !/^job (?:title|name)s?$/.test(t)&&appliedJobRules.some(r=>r.test(t));};
+const jobSpecificQuestion=q=>appliedJobQuestion(q)||/cover letter|why (?:do|would|are|did|have) you|why (?:this|our|us|we)\b|what (?:attracts|excites|interests|draws|motivates)|interest(?:ed)? in|today'?s date|^\W*date\W*$|captcha|verification code|password|anything else|additional (?:information|comments|notes)/i.test(String(q));
 const answerLabel=x=>String(x).toLowerCase().replace(/\s+/g,' ').trim();
 function answerRecord(f,value){if(!f||f.type==='file'||f.media||f.datePicker||jobSpecificQuestion(f.question))return null;const key=answerKey(f.question);if(key.length<3)return null;const v=String(value??'').trim();if(!v||v.length>5000)return null;const q=String(f.question).slice(0,400),opts=f.options||[];const find=x=>opts.find(o=>String(o.value)===String(x))||opts.find(o=>answerLabel(o.label)===answerLabel(x));if(f.type==='checkbox-group'){let arr;try{arr=JSON.parse(v);}catch{return null;}if(!Array.isArray(arr)||!arr.length)return null;const labels=arr.map(x=>find(x)?.label);if(labels.some(l=>!l))return null;return {key,rec:{q,v:labels.join(', '),labels}};}if(opts.length){const o=find(v);if(o)return {key,rec:{q,v:String(o.label),labels:[String(o.label)]}};if(f.type!=='combobox')return null;}return {key,rec:{q,v}};}
 function savedAnswer(f,m){if(!f||f.type==='file'||f.media||f.datePicker||jobSpecificQuestion(f.question))return '';const rec=m?.answers?.[answerKey(f.question)];if(!rec||typeof rec.v!=='string')return '';const opts=f.options||[],by=l=>opts.find(o=>answerLabel(o.label)===answerLabel(l));if(f.type==='checkbox-group'){const vals=(rec.labels||[rec.v]).map(l=>by(l)?.value);return vals.length&&vals.every(x=>x!==undefined)?JSON.stringify(vals.map(String)):'';}if(opts.length){const o=by(rec.labels?.[0]??rec.v);return o?String(o.value):'';}if(['checkbox','radio','select-one','button-group','select-multiple'].includes(f.type))return '';return f.maxLength&&rec.v.length>f.maxLength?'':rec.v;}

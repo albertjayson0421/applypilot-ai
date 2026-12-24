@@ -568,7 +568,7 @@ async function samePage(t) {
   if (!fields.length) return false;
   let r = null;
   try {
-    r = await run(t, scanPage, [], target.frameId);
+    r = await run(t, scanPage, [true], target.frameId);
   } catch {}
   if (!r?.fields?.length) return false;
   const key = (f) => f.type + '|' + String(f.question).trim().toLowerCase(),
@@ -798,8 +798,9 @@ async function run(t, func, args = [], frameId) {
   }
   return await exec();
 }
-// Embedded application forms (iframes): a cheap probe finds frames with form controls; only those are fully scanned and the frame with most fields wins.
-function snapshotForm(secrets = []) {
+// The copy of the page for a problem report. `secrets`: personal words, removed anywhere. `picked`: the answers the panel knows, removed
+// where a box, a dropdown or a message for screen readers shows them.
+function snapshotForm(secrets = [], picked = []) {
   const LIMIT = 1500000;
   const words = [...new Set((secrets || []).map((s) => String(s || '').trim()).filter((s) => s.length >= 3))]
     .sort((a, b) => b.length - a.length)
@@ -816,6 +817,121 @@ function snapshotForm(secrets = []) {
       .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '[email]');
   };
   const clean = (v) => scrub(v).replace(/\+?\d[\d\s().-]{7,}\d/g, (m) => (m.replace(/\D/g, '').length >= 9 ? '[number]' : m));
+  const plain = (v) =>
+    String(v ?? '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  // What a box or dropdown holds before anyone answered: dashes, "https://", a country code, or a prompt. Anything else is an answer.
+  const bare = (v) => /^(?:[^\p{L}\p{N}]*|https?:\/\/(?:www\.)?|\(?\+\d{1,4}\)?)$/iu.test(plain(v));
+  const known = new Set((picked || []).map((v) => plain(v).toLowerCase()).filter((v) => v && !bare(v)));
+  const prompt = (v, any) =>
+    !known.has(plain(v).toLowerCase()) &&
+    (bare(v) ||
+      /^(?:please )?(?:select|choose)\b.{0,40}$/i.test(plain(v)) ||
+      (any &&
+        /^(?:(?:please|pick|search|type|enter|click|tap|start typing|find|add)\b.{0,60}|(?:no|none|nothing|not) (?:selection|selected|chosen|answer))$/i.test(
+          plain(v),
+        )));
+  // Shown in the place of a value by a component that marks it so ("select__placeholder", data-placeholder).
+  const marked = (x, top) => {
+    for (let a = x; a; a = a === top ? null : a.parentElement)
+      if (
+        a.matches('[data-placeholder=""],[data-placeholder=true]') ||
+        [...a.classList].some((k) => /(?:^|[-_])placeholder(?:$|[-_])/i.test(k))
+      )
+        return true;
+    return false;
+  };
+  const textsOf = (c) => {
+    const walk = document.createTreeWalker(c, NodeFilter.SHOW_TEXT),
+      texts = [];
+    while (walk.nextNode()) if (walk.currentNode.data.trim()) texts.push(walk.currentNode);
+    return texts;
+  };
+  // Where custom dropdowns show their value: their own button, or the value element of the common select libraries.
+  const VALUES =
+    '[data-applypilot-dropdown],[role=combobox]:not(input):not(select),[aria-haspopup=listbox]:not(input),[class*=single-value],[class*=singleValue],[class*=multi-value],[class*=multiValue],[class*=MultiValue],[class*=selection-item],[class*=selection__rendered],[class*=selection__choice],[class*=chosen-single],[class*=search-choice],[class*=choices__item],[class*=ts-control],[class*=p-dropdown-label],[class*=p-select-label],[class*=p-multiselect-label],[class*=ng-value],[class*=vs__selected],[class*=select-value],[class*=Select-value],[class*=MuiChip-label],[class*=mdc-chip],[data-slot*=chip],[class*=Pill-label],[class*=tag__label],[class*=multiselect__tag],[class*=token-label],[class*=chip-label],[class*=chip-text],[class*=chip__text],[class*=chip__content],[class*=Tag__primaryText]';
+  // Any other small box with a cross that removes it ("Python ×"). The name of an attached file stays: it tells how the site shows one.
+  const removable = (o) =>
+    !o.matches('label,legend,button,[role=button]') &&
+    [...o.children].some(
+      (k) =>
+        k.matches('button,[role=button]') &&
+        (/^[×✕✖✗⨯]$/.test(plain(k.textContent)) ||
+          /^(?:remove|delete|deselect|unselect)\b(?! all\b)/i.test(k.getAttribute('aria-label') || k.title || '')),
+    ) &&
+    !o.querySelector('label,legend,h1,h2,h3,h4,h5,h6,[role=heading],input:not([type=hidden]),select,textarea') &&
+    plain(o.textContent).length <= 160 &&
+    !/\.[a-z]{3,4}\b/i.test(o.textContent);
+  // A popup button under a label of its own can be a dropdown too, unless it says what it does ("Upload file").
+  const popupField = (o) =>
+    o.matches('button[aria-haspopup],[role=button][aria-haspopup]') &&
+    !/^(?:upload|attach|browse|import|add|edit|change|remove|delete|replace|open|view|show|more|menu|help|info|learn|sign|log|share|apply|use)\b/i.test(
+      plain(o.innerText || o.textContent),
+    ) &&
+    [o.parentElement, o.parentElement?.parentElement].some((a) =>
+      [...(a?.querySelectorAll('label,legend,[class*=label i]') || [])].some((l) => !o.contains(l) && !l.contains(o)),
+    );
+  const hideValue = (o, c) => {
+    if (o.matches('label,legend') || o.querySelectorAll('input:not([type=hidden]),select,textarea,[role=combobox]').length > 1) return;
+    const all = plain(o.innerText || o.textContent),
+      said = all.replace(/\s*[×✕✖✗⨯]$/, ''),
+      answered = !!said && !prompt(said, true) && !marked(c, c);
+    for (const n of textsOf(c)) {
+      const x = n.parentElement;
+      if (
+        !x?.closest('label,legend,option,[role=option],[role=listbox]') &&
+        (known.has(plain(n.data).toLowerCase()) || !(prompt(n.data, true) || marked(x, c)))
+      )
+        n.data = '[redacted]';
+    }
+    for (const x of [c, ...c.querySelectorAll('*')])
+      for (const { name, value } of [...x.attributes]) {
+        if (/^(?:title|value|aria-valuetext|data-value)$/.test(name) && !prompt(value, true)) x.setAttribute(name, '[redacted]');
+        // The name of a dropdown can end with its value ("Country, Philippines").
+        if (name === 'aria-label' && answered && value.includes(said)) x.setAttribute(name, value.split(said).join('[redacted]'));
+        // So can the name of the cross that removes an answer ("Remove Python").
+        const [, what, which] = (name === 'aria-label' && value.match(/^((?:remove|delete|deselect|unselect) )(.+)$/i)) || [];
+        if (which && all.includes(which)) x.setAttribute(name, what + '[redacted]');
+      }
+  };
+  // Which choice was made, the way lists and buttons built from other elements say it: ARIA, data-state, "selected" as a class name.
+  const unpick = (o, c, drop) => {
+    if (o.closest('[role=tab],[role=tablist]')) return;
+    const choice = o.matches('button,[role=button],label,[role=radio],[role=checkbox],[role=option],[role^=menuitem]');
+    for (const { name, value } of [...c.attributes]) {
+      if (/^aria-(?:checked|selected|pressed)$/.test(name)) c.setAttribute(name, 'false');
+      else if (/^data-(?:checked|selected|pressed)$/.test(name) && value !== 'false') c.removeAttribute(name);
+      else if (/^data-(?:.*-)?state$/.test(name))
+        c.setAttribute(name, value.replace(/\b(?:checked|selected|indeterminate)\b/g, 'unchecked').replace(/\bon\b/g, 'off'));
+    }
+    const picks = choice ? 'checked|selected|chosen|pressed|active' : 'checked|selected|chosen',
+      state = new RegExp('(?:^_?|[A-Za-z0-9][-_]|--)(?:' + picks + ')(?:__?(?=[A-Za-z0-9-]*[A-Z0-9])[A-Za-z0-9-]{4,8}(?:_\\d+)?)?$');
+    for (const k of [...c.classList]) if (state.test(k)) c.classList.remove(k);
+    // The mark drawn in the chosen one only (a dot, a tick).
+    if (o.matches('[role=radio],[role=checkbox],[role=option],[role=menuitemradio],[role=menuitemcheckbox]'))
+      for (const k of c.children) if (!k.textContent.trim() && !k.matches('input') && !k.querySelector('input')) drop.push(k);
+    // Dates typed part by part.
+    if (o.matches('[role=spinbutton]')) {
+      c.removeAttribute('aria-valuenow');
+      if (c.hasAttribute('aria-valuetext')) c.setAttribute('aria-valuetext', 'Empty');
+    }
+  };
+  // Messages for screen readers repeat the choice: "option Philippines, selected."
+  const heard = [...known].filter((v) => v.length > 1).sort((a, b) => b.length - a.length);
+  const spoken = heard.length
+    ? new RegExp(
+        '(?<![\\p{L}\\p{N}])(?:' + heard.map((v) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')(?![\\p{L}\\p{N}])',
+        'giu',
+      )
+    : null;
+  const hush = (c) => {
+    for (const n of textsOf(c))
+      n.data = (spoken ? n.data.replace(spoken, '[redacted]') : n.data).replace(
+        /^(\s*(?:option )?)(?!(?:no|none|nothing|please)\b).+?(?=,? (?:has been |is |was )?(?:de)?selected\b)/i,
+        '$1[redacted]',
+      );
+  };
   const src = document.body;
   if (!src) return { url: location.href, title: '', html: '', bytes: 0, truncated: false, shadowHosts: 0 };
   const clone = src.cloneNode(true);
@@ -874,16 +990,22 @@ function snapshotForm(secrets = []) {
           const t = (o.type || '').toLowerCase();
           if (t === 'hidden' || t === 'password') c.removeAttribute('value');
           else if (t === 'checkbox' || t === 'radio') {
-            if (!o.defaultChecked || !o.checked) c.removeAttribute('checked');
+            c.removeAttribute('checked');
+          } else if (/^(?:submit|button|reset|image)$/.test(t)) {
+            if (o.value) c.setAttribute('value', clean(o.value));
           } else if (t !== 'file') {
+            // React also writes typed text into the value attribute: a value that equals the page's default can still be an answer.
             if (!o.value) c.removeAttribute('value');
-            else c.setAttribute('value', o.value === o.defaultValue ? clean(o.value) : '[redacted]');
+            else c.setAttribute('value', prompt(o.value) ? clean(o.value) : '[redacted]');
           }
-        } else if (tag === 'TEXTAREA') c.textContent = !o.value ? '' : o.value === o.defaultValue ? clean(o.value) : '[redacted]';
+        } else if (tag === 'TEXTAREA') c.textContent = !o.value ? '' : bare(o.value) ? clean(o.value) : '[redacted]';
         else if (tag === 'OPTION') {
-          if (!(o.selected && o.defaultSelected)) c.removeAttribute('selected');
+          if (!(o.selected && o.defaultSelected && prompt(o.text, true))) c.removeAttribute('selected');
         } else if (o.isContentEditable && o.getAttribute('contenteditable') != null)
           c.textContent = o.textContent.trim() ? '[redacted]' : '';
+        unpick(o, c, drop);
+        if ((o.matches(VALUES) || popupField(o) || removable(o)) && !o.closest('[role=option],[role=listbox]')) hideValue(o, c);
+        if (o.matches('[aria-live]:not([aria-live=off]),[role=status],[role=log]')) hush(c);
         if (sr) {
           const holder = document.createElement('div');
           for (const k of sr.childNodes) holder.append(k.cloneNode(true));
@@ -908,6 +1030,7 @@ function snapshotForm(secrets = []) {
   }
   return { url: scrub(location.href), title: clean(document.title), html, bytes: html.length, truncated, shadowHosts };
 }
+// Embedded application forms (iframes): a cheap probe finds frames with form controls; only those are fully scanned and the frame with most fields wins.
 function frameProbe() {
   const sel =
     'input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=image]):not([type=reset]),textarea,select,[role=combobox],[role=checkbox],[contenteditable=true]';
@@ -999,13 +1122,281 @@ $('grant').onclick = guard(async () => {
 });
 // Everything that runs inside the job page. Chrome injects one self-contained function, so the scanner and the
 // filler live together here and share a single copy of scanPage. Call it through run(t, scanPage, ...) or
-// run(t, fillPage, [items, url], ...): run() swaps those markers for pageAgent('scan') / pageAgent('fill', ...).
+// run(t, fillPage, [items, url], ...): run() swaps those markers for pageAgent('scan', ...) / pageAgent('fill', ...).
+// run(t, scanPage, [true], ...) is the quick scan: it says which questions are there and opens no dropdown.
 async function pageAgent(mode, ...agentArgs) {
-  async function scanPage() {
-    // An application form shown in a popup (modal dialog): the Escape key would close the whole popup, form included, so it is never sent to anything inside one.
-    const modalOf = (x) => x?.closest?.('dialog[open],[aria-modal=true]') || null;
-    const token = crypto.randomUUID();
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  // The popup that holds an application form: a dialog, or a box without any role that is fixed over the page. The Escape key would
+  // close all of it and lose what was typed there, so Escape is never sent to anything inside one.
+  const modalOf = (x) => {
+    const named = x?.closest?.('dialog[open],[aria-modal=true],[role=dialog],[role=alertdialog]');
+    if (named) return named;
+    for (let a = x; a?.tagName && a !== document.body && a !== document.documentElement; a = a.parentElement)
+      if (getComputedStyle(a).position === 'fixed') return a;
+    return null;
+  };
+  // An empty spot of that popup, beside x: a press there closes a list or calendar and leaves the popup itself open.
+  const spotIn = (popup, x) => {
+    let a = x;
+    while (a.parentElement && a.parentElement !== popup) a = a.parentElement;
+    return a.parentElement && a !== x && !a.matches('a,button,label') ? a : null;
+  };
+  // Drawn for a person to see: not hidden, not faded out, not without size.
+  const onScreen = (x) =>
+    !!x?.isConnected &&
+    [...x.getClientRects()].some((r) => r.width !== 0 && r.height !== 0) &&
+    (typeof x.checkVisibility !== 'function' ||
+      x.checkVisibility({ opacityProperty: true, visibilityProperty: true, checkOpacity: true, checkVisibilityCSS: true }));
+  const press = (t) => {
+    for (const ty of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'])
+      t.dispatchEvent(
+        new (ty.startsWith('pointer') && typeof PointerEvent === 'function' ? PointerEvent : MouseEvent)(ty, {
+          bubbles: true,
+          composed: true,
+          cancelable: true,
+          button: 0,
+          detail: 1,
+        }),
+      );
+  };
+  const pressKey = (t, k) => {
+    for (const ty of ['keydown', 'keyup'])
+      t.dispatchEvent(
+        new KeyboardEvent(ty, { key: k, code: k, keyCode: k === 'Escape' ? 27 : 40, bubbles: true, composed: true, cancelable: true }),
+      );
+  };
+  // The popup a dropdown names as its own, and everything that now stands on the page as a popup.
+  const popupsOf = (e) =>
+    [...new Set(['aria-controls', 'aria-owns'].flatMap((a) => (e.getAttribute(a) || '').split(/\s+/)).filter(Boolean))]
+      .map((id) => document.getElementById(id))
+      .filter(Boolean);
+  const popupsShown = () =>
+    [...document.querySelectorAll('[role=listbox],[role=menu],[role=dialog],[role=alertdialog],dialog[open]')].filter(onScreen);
+  // A closed popup fades out first. Until it is gone its rows and search box still look like a part of the page, and when it goes it can
+  // give the focus back, which closes the next popup. A list that a site keeps in the page unseen is waited for only a moment.
+  const drawn = (p) => p.isConnected && p.getClientRects().length > 0;
+  const untilGone = async (popups) => {
+    for (let i = 0, unseen = 0; i < 10 && unseen < 4; i++) {
+      const left = popups().filter(drawn);
+      if (!left.length) return;
+      if (!left.some(onScreen)) unseen++;
+      await pause(50);
+    }
+  };
+  // The part of the page that belongs to one dropdown: its wrappers, up to the first that holds another field.
+  const fieldBox = (e) => {
+    const of = (x) => (x.getAttribute('data-applypilot') || '').replace(/-\d+$/, ''),
+      mine = of(e),
+      scan = mine.replace(/-\d+$/, '');
+    let box = e;
+    for (let d = 0; d < 5 && box.parentElement; d++) {
+      const up = box.parentElement;
+      if (up.querySelectorAll('[role=combobox],select').length > 1) break;
+      if (
+        scan &&
+        [...up.querySelectorAll('[data-applypilot^="' + scan + '-"]')].some((x) => of(x) !== mine && !e.contains(x) && !x.contains(e))
+      )
+        break;
+      box = up;
+    }
+    return box;
+  };
+  // The frame of a select component ("select__control"): some open on a press there, not on the box inside it.
+  const controlOf = (e, box) => {
+    for (let x = e.parentElement; x && x !== box.parentElement; x = x.parentElement)
+      if (/(?:^|[\s_-])control(?:[\s_-]|$)/i.test(x.getAttribute('class') || '')) return x;
+    return null;
+  };
+  // The answers a dropdown for several choices holds already: small boxes (chips) in front of its input, each with a cross that removes it
+  // ("Python ×"). The name of the field or of its row can stand there with a cross, too ("Language 1 ×"): only a box that its library
+  // names a chip, or one on the line of the input, is an answer. `question` is the name the scan found for the field.
+  const chipsOf = (e, box, question = '') => {
+    const plain = (t) => (t || '').replace(/\s+/g, ' ').trim(),
+      name = (t) =>
+        plain(t)
+          .replace(/[\s*:]+$/, '')
+          .toLowerCase(),
+      says = (t) => /[\p{L}\p{N}]/u.test(t),
+      marks = '[class*=multi-value],[class*=multiValue],[class*=MultiValue]',
+      known = [...box.querySelectorAll(marks)].filter((c) => !c.parentElement?.closest(marks));
+    if (known.length) return known.map((c) => plain(c.textContent)).filter(Boolean);
+    // "MuiChip-deleteIcon" and data-slot="combobox-chip-remove" say what they are in one of their words.
+    const called = (x, words) =>
+      ['aria-label', 'title', 'class', 'data-slot', 'data-testid']
+        .map((n) => x.getAttribute(n) || '')
+        .join(' ')
+        .replace(/([a-z\d])([A-Z])/g, '$1 $2')
+        .toLowerCase()
+        .split(/[^a-z]+/)
+        .some((w) => words.includes(w));
+    const CHIP = ['chip', 'tag', 'token', 'pill', 'badge'],
+      line = e.getBoundingClientRect(),
+      named = !!name(question) && ![name(e.name), name(e.id), 'unlabeled field'].includes(name(question));
+    const found = [];
+    for (let a = e, d = 0; d < 3 && a !== box && a.parentElement; a = a.parentElement, d++)
+      for (let p = a.previousElementSibling; p; p = p.previousElementSibling) {
+        const crosses = [p, ...p.querySelectorAll('*')].filter((x) => {
+          const t = plain(x.textContent);
+          if (/\ball\b/i.test(x.getAttribute('aria-label') || x.getAttribute('title') || '')) return false;
+          if (/^[×✕✖✗⨯x]$/i.test(t)) return true;
+          if (says(t)) return /^(?:close|cancel|remove|delete)$/i.test(t) && x.matches('i,[class*=icon i]');
+          return (
+            called(x, ['remove', 'delete', 'deselect', 'unselect', 'dismiss', 'close']) ||
+            (x !== p && x.matches('button,[role=button],svg,i') && called(x.parentElement, CHIP))
+          );
+        });
+        const rest = (u) => {
+          const walk = document.createTreeWalker(u, NodeFilter.SHOW_TEXT);
+          let t = '';
+          while (walk.nextNode()) if (!crosses.some((x) => x.contains(walk.currentNode))) t += walk.currentNode.data;
+          return plain(t);
+        };
+        // The smallest box around each cross that says something.
+        const chips = new Set(
+          crosses.map((x) => {
+            while (x !== p && !says(rest(x))) x = x.parentElement;
+            return x;
+          }),
+        );
+        found.unshift(
+          ...[...chips]
+            .filter((u) => {
+              const other = u.closest('label,legend,[role=alert],[role=status]'),
+                at = u.getBoundingClientRect();
+              let chip = u;
+              while (chip !== p && !called(chip, CHIP)) chip = chip.parentElement;
+              return (
+                (called(chip, CHIP) || (named && at.top < line.bottom && at.bottom > line.top)) &&
+                u.getClientRects().length &&
+                (!other || other.contains(e)) &&
+                !u.querySelector('label,legend,h1,h2,h3,h4,h5,h6,[role=heading],input:not([type=hidden]),select,textarea') &&
+                ![...chips].some((v) => v !== u && u.contains(v))
+              );
+            })
+            .map(rest)
+            .filter((t) => says(t) && t.length <= 120 && !['required', 'optional', name(question)].includes(name(t))),
+        );
+      }
+    return [...new Set(found)];
+  };
+  // Some lists mark only a few rows as options and leave the others as plain "option" elements beside them. They are looked for inside
+  // the popup only: an ancestor that also holds the dropdown itself is the form.
+  const moreRows = (e, roots, found) =>
+    roots.flatMap((r) => {
+      const own = found.filter((o) => r.contains(o));
+      let c = r.parentElement;
+      for (let d = 0; d < 2 && c && c !== document.body && c !== document.documentElement && !c.contains(e); d++, c = c.parentElement) {
+        const v = Array.from(c.querySelectorAll('[class*=option]')).filter((o) => {
+          if (!o.getClientRects().length || o.matches('[role=listbox]') || o.querySelector('[role=listbox]')) return false;
+          const up = o.parentElement?.closest('[class*=option]');
+          return !up || !c.contains(up);
+        });
+        if (v.length > own.length) return v;
+      }
+      return own;
+    });
+  // What a dropdown shows before anyone chose, in the site's own words: "Select framework…", "Choose a country". A row of its own list
+  // that reads like this is a choice.
+  const invites = (t, rows = []) => /^(?:please )?(?:select|choose|pick)\b.{0,60}$/i.test(t || '') && !rows.includes(t);
+  // A row that cannot be chosen. Whole class names only: "data-[disabled=true]:opacity-50" (Tailwind) says nothing about this row.
+  const offRow = (o) =>
+    o.getAttribute('aria-disabled') === 'true' ||
+    (o.getAttribute('class') || '')
+      .split(/\s+/)
+      .some((c) => /^(?!.*\b(?:not|non)-)(?:[\w-]*[-_])?(?:is)?disabled(?:__?[\w-]*\d[\w-]*)?$/i.test(c));
+  // The rows of a list that was just opened, read until two readings in a row agree: a list can arrive row by row.
+  const steadyRows = async (read, tries = 6) => {
+    let rows = [];
+    for (let i = 0; i < 12; i++) {
+      await pause(50);
+      const now = read();
+      if (now.length ? now.length === rows.length : i >= tries - 1) return now;
+      rows = now;
+    }
+    return rows;
+  };
+  // A long list can hold only the rows that are on screen (react-window, Ant Design): it is not the whole choice.
+  const partOfList = (rows) => {
+    if (rows.some((o) => o.getAttribute('aria-setsize') === '-1' || Number(o.getAttribute('aria-setsize')) > rows.length)) return true;
+    const drawn = rows.reduce((h, o) => h + o.getBoundingClientRect().height, 0);
+    for (let a = rows[0]?.parentElement, d = 0; a && d < 5 && a !== document.body; a = a.parentElement, d++)
+      if (a.clientHeight && a.scrollHeight > a.clientHeight + 4) return drawn > 0 && a.scrollHeight > drawn * 1.6 + 120;
+    return false;
+  };
+  // Closes a dropdown that was opened to read or choose from it, the gentlest way first, and returns its popups that are still on the
+  // page (fading out). `trigger` gives the dropdown as it is now: a site can redraw it. `before` holds the popups that were there before
+  // it was opened; `rows` says whether its rows can still be seen, for a dropdown that does not say itself when it is open.
+  const closeDropdown = async (trigger, { before = new Set(), control = null, rows = () => false, always = false } = {}) => {
+    const said = () => trigger().getAttribute('aria-expanded');
+    const mine = () =>
+      [...new Set([...popupsOf(trigger()), ...popupsShown()])].filter((p) => !before.has(p) && onScreen(p) && !p.contains(trigger()));
+    const outer = () => mine().filter((p, i, all) => !all.some((q) => q !== p && q.contains(p)));
+    let told = said() === 'true';
+    const open = () => {
+      if (!trigger().isConnected) return false;
+      if (said() === 'true') told = true;
+      return told ? said() === 'true' : mine().length > 0 || (said() === null && rows());
+    };
+    const held = modalOf(trigger());
+    // The popup's own backdrop, pressed where a person would click to leave it: in a corner of the window, if that corner is its.
+    const backdrop = () => {
+      for (const p of outer()) {
+        let layer = p;
+        while (layer.parentElement && layer.parentElement !== document.body && !layer.parentElement.contains(trigger()))
+          layer = layer.parentElement;
+        const at = [
+          [2, 2],
+          [innerWidth - 3, 2],
+          [2, innerHeight - 3],
+          [innerWidth - 3, innerHeight - 3],
+        ]
+          .map(([x, y]) => document.elementFromPoint?.(x, y))
+          .find(
+            (x) =>
+              x && layer.contains(x) && !p.contains(x) && !x.closest('a,button,input,select,textarea,label,[role=button],[role=option]'),
+          );
+        if (at) press(at);
+      }
+    };
+    const ways = [
+      ...(held
+        ? []
+        : [
+            () => pressKey(trigger(), 'Escape'),
+            // A popup elsewhere on the page hears only the keys pressed in it.
+            () => outer().forEach((p) => pressKey(p.contains(document.activeElement) ? document.activeElement : p, 'Escape')),
+          ]),
+      () => outer().forEach((p) => p.matches('dialog[open]') && p.close()),
+      () => press(control?.isConnected ? control : trigger()),
+      backdrop,
+      () => {
+        const spot = held ? spotIn(held, trigger()) : document.body;
+        if (spot) press(spot);
+      },
+    ];
+    for (const [n, way] of ways.entries()) {
+      if (!open() && !(always && !n && !held)) break;
+      way();
+      // A dropdown that says when it is open says so at once; the popup of any other one may first fade out.
+      for (let i = 0; i < 1 || (i < (told ? 3 : 10) && open()); i++) await pause(40);
+    }
+    return mine();
+  };
+  // quick: only see which questions the page has now. Dropdowns are not opened to read their options.
+  async function scanPage(quick = false) {
+    // crypto.randomUUID exists on https pages only.
+    const token = crypto.randomUUID?.() || 'scan' + Date.now().toString(36) + Math.random().toString(36).slice(2);
     const out = [];
+    // A dropdown's popup can stay on the page for a moment after it was closed: its search box and rows are not part of the form.
+    await untilGone(() =>
+      [...document.querySelectorAll('[aria-haspopup][aria-expanded=false],[role=combobox][aria-expanded=false]')].flatMap((t) =>
+        popupsOf(t).filter(
+          (p) => p.matches('[role=dialog],[role=listbox],[role=menu]') && p.firstElementChild && onScreen(p) && !p.contains(t),
+        ),
+      ),
+    );
+    // The popups this scan opens to read their options.
+    const opened = [];
     const seen = new Set();
     // Controls of a list of results (job search pages): "Sort by", "Results per page", or anything inside a search region. They change
     // what the page lists and are never a question of an application, so they get no card and are never opened.
@@ -2033,6 +2424,21 @@ async function pageAgent(mode, ...agentArgs) {
     const buttonLabel = (b) => (b.innerText || b.value || b.getAttribute('aria-label') || '').trim();
     const visible = (b) => b.getClientRects().length && !b.disabled && b.getAttribute('aria-disabled') !== 'true';
     const binary = (b) => /^(yes|no)$/i.test(buttonLabel(b));
+    // Two dropdowns that show their answers "Yes" and "No", or the rows of an open list, are no pair of buttons. Each dropdown counts with
+    // the wrappers around it that say nothing else.
+    let dropdowns = null;
+    const inDropdown = (b) => {
+      dropdowns ??= [
+        ...document.querySelectorAll(
+          '[role=combobox],[aria-haspopup]:not([aria-haspopup=false]),[data-applypilot-dropdown],[role=listbox],[role=menu]',
+        ),
+      ].map((x) => {
+        let a = x;
+        while (a.parentElement && /^(?:yes|no)?$/i.test(buttonLabel(a.parentElement))) a = a.parentElement;
+        return a;
+      });
+      return dropdowns.some((a) => a.contains(b));
+    };
     const candidates = Array.from(document.querySelectorAll(buttonSelector)).filter(
       (b) =>
         !b.closest('[role=radiogroup]') &&
@@ -2040,7 +2446,8 @@ async function pageAgent(mode, ...agentArgs) {
         !b.querySelector('.ashby-application-form-input-yesno') &&
         visible(b) &&
         binary(b) &&
-        !b.querySelector('input[type=radio],input[type=checkbox]'),
+        !b.querySelector('input[type=radio],input[type=checkbox]') &&
+        !inDropdown(b),
     );
     const controls = candidates
       .filter(
@@ -2153,9 +2560,107 @@ async function pageAgent(mode, ...agentArgs) {
         !(o.index === 0 && !o.value.trim() && /^(?:(?:please )?(?:select|choose|pick)\b|[-–—]{2,})/i.test(o.text.trim()));
       const selector =
         '[role=combobox],[aria-haspopup=listbox],[aria-haspopup=true][aria-expanded],button[aria-expanded],[role=button][aria-expanded],[data-ui*=select i],[data-testid*=select-trigger i],[class*=select__control],[class*=SelectTrigger]';
+      const words = (x) => clean(x.innerText || x.textContent);
+      // Text that can be a question: it has words, and is more than a prompt ("Select an option") or a bare "Required".
+      const asks = (t) =>
+        /\p{L}/u.test(t) && (t.match(/[\p{L}\p{N}]/gu) || []).length > 1 && !placeholder(t) && !/^\W*(?:required|optional)\W*$/i.test(t);
+      // Everything the block above a dropdown says, without a question number in a cell of its own (Typeform: "9") and without a prompt
+      // after the question. The whole block counts: its label alone can be as little as "Your answer" or "Proficiency".
+      const blockText = (b) => {
+        let t = words(b);
+        const bits = [],
+          walk = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+        for (let n; (n = walk.nextNode());) if (clean(n.data) && n.parentElement?.getClientRects().length) bits.push(n);
+        if (bits.length < 2) return t;
+        const num = clean(bits[0].data);
+        if (/^(?:(?:question|q|no)\.?\s*)?#?\d{1,3}(?:\s*(?:\/|of)\s*\d{1,3})?\s*[.):→➜➔›»>-]*$/i.test(num) && t.startsWith(num)) {
+          let cell = bits[0];
+          while (cell.parentElement !== b && clean(cell.parentElement.textContent) === num) cell = cell.parentElement;
+          const rest = t.slice(num.length).replace(/^[\s.):→➜➔›»>-]+/, '');
+          // "5" and " years of experience" in one line is a sentence, not a number and a question.
+          const runsOn = cell.nextSibling?.nodeType === 3 && clean(cell.nextSibling.data);
+          if (cell !== bits[0] && !runsOn && rest && !/^\p{Ll}/u.test(rest)) t = rest;
+        }
+        const last = clean(bits[bits.length - 1].data);
+        if ((placeholder(last) || /^(?:your )?answer\W*$/i.test(last)) && t.length > last.length && t.endsWith(last))
+          t = t.slice(0, -last.length).trim();
+        return t;
+      };
+      const fieldsAnd = 'input,select,textarea,[role=combobox],[role=radio],[role=checkbox],[contenteditable=true]';
+      // The nearest block before a that says something, unless another field comes first.
+      const textAbove = (a) => {
+        for (let p = a.previousElementSibling, k = 0; p && k < 4; p = p.previousElementSibling, k++) {
+          if (!p.getClientRects().length) continue;
+          if (p.matches(fieldsAnd + ',button') || p.querySelector(fieldsAnd + ',button')) return '';
+          const t = blockText(p);
+          if (asks(t)) return t.length <= 500 ? t : '';
+        }
+        return '';
+      };
+      const follows = (x, y) => {
+        const d = x.compareDocumentPosition(y);
+        return !(d & 1) && !!(d & 4);
+      };
+      // Fields a person sees between two places of the page, not counting what belongs to those two.
+      const between = (x, y, sel) =>
+        [...document.querySelectorAll(sel)].some(
+          (o) =>
+            follows(x, o) &&
+            follows(o, y) &&
+            !o.contains(y) &&
+            o.type !== 'hidden' &&
+            o.getAttribute('aria-hidden') !== 'true' &&
+            o.getClientRects().length,
+        );
+      const labelNear = (a, e, shown) => {
+        for (const l of a.parentElement?.querySelectorAll('label,legend,[class*=label i]') || []) {
+          if (e.contains(l) || !l.getClientRects().length) continue;
+          // A label around the dropdown: its own words, without the value or prompt the dropdown shows.
+          const t = l.contains(e) && shown ? clean(words(l).replace(shown, ' ')) : words(l);
+          // The label of another field that stands before this one is not this one's.
+          if (asks(t) && (l.contains(e) || !between(l, e, fieldsAnd))) return t;
+        }
+        return '';
+      };
+      // The same field listed under this name already: a hidden native list beside its own button, an arrow button beside its box. Two
+      // dropdowns with one name (Proficiency in English, Proficiency in Spanish) are two fields: each has the name again in front of it,
+      // another field between them, or a value of its own.
+      const sameField = (f, e, q, shown) => {
+        const x = document.querySelector('[data-applypilot="' + f.id + '-0"]');
+        if (!x || x.contains(e) || e.contains(x)) return true;
+        const [p, n] = follows(x, e) ? [x, e] : [e, x];
+        let end = p;
+        while (end.lastElementChild) end = end.lastElementChild;
+        if (between(end, n, fieldsAnd + ',[aria-haspopup=listbox]')) return false;
+        if (!x.matches('input,select,textarea') && shown && words(x)) return false;
+        const gap = document.createRange(),
+          plain = (t) =>
+            clean(t)
+              .replace(/[\s*:]+$/, '')
+              .toLowerCase();
+        gap.setStartAfter(p);
+        gap.setEndBefore(n);
+        return !plain(gap.toString()).includes(plain(q));
+      };
+      // A plain button that opens a dialog can be a dropdown or anything else the site has ("Choose CV"). The scan opens it only when it
+      // says it is a dropdown: a prompt that names an option or typing, or its own markup.
+      const dialogDropdown = (e, shown) =>
+        e.matches('[aria-haspopup=dialog]') &&
+        !!shown &&
+        placeholder(shown) &&
+        (/\b(?:options?|values?|answers?|items?|one|type|typing|search)\b/i.test(shown) ||
+          e.matches('[data-ui*=select i],[data-testid*=select i],[data-testid*=combobox i],[data-qa*=combobox i]') ||
+          // "select-none" is a style (Tailwind), "SelectTrigger" is a dropdown.
+          [...e.classList].some((c) => /(?:^|[-_])(?:select|combobox)(?!-(?:none|all|text|auto)$)/i.test(c))) &&
+        !/\b(?:cv|resume|résumé)\b/i.test(shown);
+      const rowsOf = (roots) => [...new Set(roots.flatMap((r) => [...r.querySelectorAll('[role=option],[role=menuitemradio]')]))];
+      const rowText = (o) => clean(o.getAttribute('aria-label') || o.innerText || o.textContent);
+      const waiting = (t) => /^(?:loading|searching|no (?:results?|options?|matches|items|data)(?: (?:found|available))?)[\s.…]*$/i.test(t);
       let lazyOpens = 0;
       const lazyStart = Date.now();
-      for (const e of document.querySelectorAll(selector)) {
+      const triggers = [...document.querySelectorAll(selector)];
+      for (let nth = 0; nth < triggers.length; nth++) {
+        let e = triggers[nth];
         if (
           !e.getClientRects().length ||
           e.disabled ||
@@ -2168,26 +2673,28 @@ async function pageAgent(mode, ...agentArgs) {
         )
           continue;
         const shown = clean(e.getAttribute('aria-valuetext') || e.innerText || e.textContent).replace(/^(.+?)(?: \1)+$/, '$1');
-        const ids = clean([e.getAttribute('aria-controls'), e.getAttribute('aria-owns')].filter(Boolean).join(' '))
-          .split(' ')
-          .filter(Boolean);
-        const roots = ids.map((id) => document.getElementById(id)).filter(Boolean);
-        const optionEls = [
-          ...new Set([
-            ...roots.flatMap((r) => [...r.querySelectorAll('[role=option],[role=menuitemradio]')]),
-            ...e.querySelectorAll('[role=option]'),
-          ]),
-        ];
+        const roots = popupsOf(e);
+        const optionEls = [...new Set([...rowsOf(roots), ...e.querySelectorAll('[role=option]')])];
         const options = optionEls
-          .filter((o) => o.getAttribute('aria-disabled') !== 'true')
-          .map((o) => clean(o.getAttribute('aria-label') || o.innerText || o.textContent))
+          .filter((o) => !offRow(o))
+          .map(rowText)
           .filter((v) => !placeholder(v));
+        // Listed as a dropdown before: it still is one when its button shows the answer instead of a prompt.
+        const listed = e.hasAttribute('data-applypilot-dropdown'),
+          // Opening it is safe: it says it is a dropdown, now or when it was listed.
+          opens =
+            e.getAttribute('data-applypilot-dropdown') === 'opens' ||
+            e.matches('[role=combobox],[aria-haspopup=listbox]') ||
+            dialogDropdown(e, shown);
         const semantic =
+          listed ||
           e.matches('[role=combobox],[aria-haspopup=listbox]') ||
           roots.some((r) => r.matches('[role=listbox]') || r.querySelector('[role=option],[role=menuitemradio]')) ||
           (placeholder(shown) && !!shown) ||
-          e.matches('[data-ui*=select i],[data-testid*=select-trigger i],[class*=select__control],[class*=SelectTrigger]');
-        if (!semantic || /resume|import|upload/i.test(shown)) continue;
+          e.matches(
+            '[data-ui*=select i],[data-testid*=select-trigger i],[data-testid*=combobox i],[data-qa*=combobox i],[class*=select__control],[class*=SelectTrigger]',
+          );
+        if (!semantic || (!listed && /resume|import|upload/i.test(shown))) continue;
         let q = clean(
           (e.getAttribute('aria-labelledby') || '')
             .split(/\s+/)
@@ -2201,18 +2708,8 @@ async function pageAgent(mode, ...agentArgs) {
         if (!q || placeholder(q) || q === shown) {
           q = componentLabel(e);
           for (let a = e, depth = 0; !q && a && depth < 5; a = a.parentElement, depth++) {
-            const prev = a.previousElementSibling;
-            const l = a.parentElement?.querySelector('label,legend,[class*=label i]');
-            // The block above holding a <label> (Typeform: question number, then the label): the label is the question.
-            const own = prev && !prev.querySelector('input,select,textarea,button') ? prev.querySelectorAll('label') : [];
-            const candidate =
-              (own.length === 1 && clean(own[0].innerText || own[0].textContent)
-                ? clean(own[0].innerText || own[0].textContent) +
-                  (/\*/.test(prev.textContent) && !/\*/.test(own[0].textContent) ? ' *' : '')
-                : '') ||
-              clean(prev && !prev.querySelector('input,select,textarea,button') ? prev.innerText || prev.textContent : '') ||
-              clean(l && !e.contains(l) ? l.innerText || l.textContent : '');
-            if (candidate && candidate !== shown && !placeholder(candidate) && candidate.length <= 500) {
+            const candidate = textAbove(a) || labelNear(a, e, shown);
+            if (candidate && candidate !== shown && candidate.length <= 500) {
               q = candidate;
               break;
             }
@@ -2225,71 +2722,78 @@ async function pageAgent(mode, ...agentArgs) {
           q = old.question;
         if (!q || placeholder(q) || q === shown || q.length > 500) continue;
         if (!old && listControl(q, e)) continue;
-        if (!old && out.some((f) => f.question === q && ['combobox', 'select-one', 'select-multiple'].includes(f.type))) continue;
+        if (
+          !old &&
+          out.some((f) => f.question === q && ['combobox', 'select-one', 'select-multiple'].includes(f.type) && sameField(f, e, q, shown))
+        )
+          continue;
         if (old && old.type !== 'combobox') continue;
         // Some sites build the option list only when the dropdown is first opened: open it once to read the options, then close it again. Never selects.
         if (
+          !quick &&
           !options.length &&
-          (e.matches('[role=combobox],[aria-haspopup=listbox]') ||
-            (e.matches('[aria-haspopup=dialog]') && placeholder(shown) && !!shown)) &&
+          opens &&
           e.getAttribute('aria-expanded') === 'false' &&
           lazyOpens < 40 &&
           Date.now() - lazyStart < 6000
         ) {
           lazyOpens++;
-          const press = (t) => {
-              for (const ty of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'])
-                t.dispatchEvent(
-                  new (ty.startsWith('pointer') && typeof PointerEvent === 'function' ? PointerEvent : MouseEvent)(ty, {
-                    bubbles: true,
-                    composed: true,
-                    cancelable: true,
-                    button: 0,
-                    detail: 1,
-                  }),
-                );
-            },
-            pause = (ms) => new Promise((r) => setTimeout(r, ms));
-          const readNow = () => {
-            const rs = clean([e.getAttribute('aria-controls'), e.getAttribute('aria-owns')].filter(Boolean).join(' '))
-              .split(' ')
-              .filter(Boolean)
-              .map((id) => document.getElementById(id))
-              .filter(Boolean);
-            return [...new Set(rs.flatMap((r) => [...r.querySelectorAll('[role=option],[role=menuitemradio]')]))]
-              .filter((o) => o.getAttribute('aria-disabled') !== 'true')
-              .map((o) => clean(o.getAttribute('aria-label') || o.innerText || o.textContent))
-              .filter((v) => !placeholder(v));
+          const first = e;
+          // A site can redraw the button when its popup opens or closes: the new one has the same id, or stands in the same place and looks
+          // the same.
+          const trigger = () => {
+            if (e.isConnected) return e;
+            const now = (first.id && document.getElementById(first.id)) || document.querySelectorAll(selector)[nth];
+            const text = now && words(now) === words(first),
+              style = now?.className === first.className;
+            if (now?.tagName === first.tagName && (now.id === first.id ? text || style : text && style)) e = now;
+            return e;
           };
-          const previous = document.activeElement;
-          let lazy = [];
+          const previous = document.activeElement,
+            before = new Set([...popupsShown(), ...roots.filter(onScreen)]);
+          const read = () => {
+            const own = popupsOf(trigger());
+            return rowsOf(own.length ? own : popupsShown().filter((p) => !before.has(p))).filter((o) => !waiting(rowText(o)));
+          };
+          const fading = opened.some(drawn);
           press(e);
-          for (let i = 0; i < 6 && !lazy.length && e.isConnected; i++) {
-            await pause(50);
-            lazy = readNow();
+          let rows = await steadyRows(read);
+          // The popup of the dropdown before this one closed it again when it went.
+          if (!rows.length && fading && trigger().getAttribute('aria-expanded') === 'false') {
+            await untilGone(() => opened);
+            press(e);
+            rows = await steadyRows(read);
           }
-          if (e.getAttribute('aria-expanded') === 'true') {
-            for (const ty of modalOf(e) ? [] : ['keydown', 'keyup'])
-              e.dispatchEvent(
-                new KeyboardEvent(ty, { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, composed: true, cancelable: true }),
-              );
-            await pause(60);
-            if (e.getAttribute('aria-expanded') === 'true') {
-              press(e);
-              await pause(60);
-            }
-          }
+          if (rows.length <= 600 && !partOfList(rows))
+            options.push(
+              ...rows
+                .filter((o) => !offRow(o))
+                .map(rowText)
+                .filter((v) => !placeholder(v)),
+            );
+          opened.push(...(await closeDropdown(trigger, { before })));
+          trigger();
           if (previous && previous !== e && previous.isConnected && previous !== document.body) previous.focus({ preventScroll: true });
           else if (document.activeElement === e) e.blur();
           if (!e.isConnected) continue;
-          if (lazy.length <= 600) options.push(...lazy);
         }
         const id = old?.id || token + '-' + out.length;
         e.setAttribute('data-applypilot', id + '-0');
-        const selected = optionEls.find((o) => o.getAttribute('aria-selected') === 'true' || o.getAttribute('aria-checked') === 'true');
+        e.setAttribute('data-applypilot-dropdown', opens ? 'opens' : '');
+        // aria-selected also marks a row that is only highlighted (cmdk): while the button still shows its prompt, nothing is chosen.
+        const selected = optionEls.find(
+          (o) =>
+            o.getAttribute('aria-checked') === 'true' ||
+            (o.getAttribute('aria-selected') === 'true' &&
+              !o.matches('[cmdk-item]') &&
+              !(shown && placeholder(shown)) &&
+              !invites(shown, options)),
+        );
         const value = clean(selected?.getAttribute('aria-label') || selected?.innerText || selected?.textContent || shown);
         // A trigger the site itself marks as showing its placeholder (data-placeholder), with no option selected, holds no value.
-        const unset = placeholder(value) || (!selected && (e.hasAttribute('data-placeholder') || !!e.querySelector('[data-placeholder]')));
+        const unset =
+          placeholder(value) ||
+          (!selected && (invites(shown, options) || e.hasAttribute('data-placeholder') || !!e.querySelector('[data-placeholder]')));
         const field = {
           id,
           type: 'combobox',
@@ -2369,124 +2873,72 @@ async function pageAgent(mode, ...agentArgs) {
           .join(' '),
       );
       if (q) f.question = q;
-      const idsNow = () => [
-        ...new Set([e.getAttribute('aria-controls'), e.getAttribute('aria-owns')].filter(Boolean).join(' ').split(/\s+/).filter(Boolean)),
-      ];
-      const ids = idsNow();
       const optText = (o) =>
         clean(o.querySelector('[data-role=option-label]')?.textContent || o.getAttribute('aria-label') || o.innerText || o.textContent);
       const pick = (list) =>
         [...new Set(list)]
-          .filter((o) => o.getAttribute('aria-disabled') !== 'true')
+          .filter((o) => !offRow(o))
           .map(optText)
           .filter((v) => v && !placeholder(v));
-      const read = () => pick(ids.flatMap((id) => [...(document.getElementById(id)?.querySelectorAll('[role=option]') || [])]));
-      let box = e;
-      for (let d = 0; d < 5 && box.parentElement; d++) {
-        if (box.parentElement.querySelectorAll('[role=combobox],select').length > 1) break;
-        box = box.parentElement;
-      }
+      const read = () => pick(popupsOf(e).flatMap((r) => [...r.querySelectorAll('[role=option]')]));
+      const box = fieldBox(e);
       const shownValue =
         clean(
           box.querySelector('[class*=single-value],[class*=singleValue],[class*=selection-item]:not([class*=placeholder])')?.textContent,
-        ) ||
-        [...box.querySelectorAll('[class*=multi-value],[class*=multiValue],[class*=MultiValue]')]
-          .filter((c) => !c.parentElement?.closest('[class*=multi-value],[class*=multiValue],[class*=MultiValue]'))
-          .map((c) => clean(c.textContent))
-          .filter(Boolean)
-          .join(', ');
+        ) || chipsOf(e, box, f.question).join(', ');
       let opts = read();
       const before = clean(e.value) || shownValue;
       const wasOpen = e.getAttribute('aria-expanded') === 'true';
-      if (!opts.length && !wasOpen && placeholder(before)) {
+      // A box that cannot be typed in can hold its prompt as its value.
+      const vacant = () => placeholder(before) || (e.readOnly && !!e.value && invites(before, opts));
+      if (!quick && !opts.length && !wasOpen && vacant()) {
         // Open briefly to read options (menus are often rendered only while open, sometimes portaled); never selects.
         const lists = () => Array.from(document.querySelectorAll('[role=listbox]'));
-        const known = new Set(lists());
+        const known = new Set(lists()),
+          shownBefore = new Set([...popupsShown(), ...popupsOf(e).filter(onScreen)]);
         const discover = () => {
-          const own = idsNow()
-            .map((id) => document.getElementById(id))
-            .filter(Boolean);
+          const own = popupsOf(e);
           const local = Array.from(box.querySelectorAll('[role=listbox]'));
           const fresh = lists().filter((l) => !known.has(l) && l.getClientRects().length);
           const roots = own.length ? own : local.length ? local : fresh.length === 1 ? fresh : [];
-          const more = (roots, found) =>
-            roots.flatMap((r) => {
-              const own = found.filter((o) => r.contains(o));
-              let c = r.parentElement;
-              for (let d = 0; d < 2 && c && c !== document.body && c !== document.documentElement; d++, c = c.parentElement) {
-                const v = Array.from(c.querySelectorAll('[class*=option]')).filter((o) => {
-                  if (!o.getClientRects().length || o.matches('[role=listbox]') || o.querySelector('[role=listbox]')) return false;
-                  const up = o.parentElement?.closest('[class*=option]');
-                  return !up || !c.contains(up);
-                });
-                if (v.length > own.length) return v;
-              }
-              return own;
-            });
-          let found = roots.flatMap((r) => Array.from(r.querySelectorAll('[role=option]')));
-          found = more(roots, found);
-          if (!found.length && e.id) found = Array.from(document.querySelectorAll('[id^="react-select-' + CSS.escape(e.id) + '-option-"]'));
-          return pick(found);
+          const found = moreRows(
+            e,
+            roots,
+            roots.flatMap((r) => Array.from(r.querySelectorAll('[role=option]'))),
+          );
+          return !found.length && e.id
+            ? Array.from(document.querySelectorAll('[id^="react-select-' + CSS.escape(e.id) + '-option-"]'))
+            : found;
         };
         const previous = document.activeElement;
         e.focus({ preventScroll: true });
-        let ctl = null;
-        for (let x = e.parentElement; x && x !== box.parentElement; x = x.parentElement) {
-          if (/(?:^|[\s_-])control(?:[\s_-]|$)/i.test(x.getAttribute('class') || '')) {
-            ctl = x;
-            break;
-          }
-        }
-        const key = (t, k) => {
-            if (k === 'Escape' && modalOf(t)) return;
-            for (const ty of ['keydown', 'keyup'])
-              t.dispatchEvent(
-                new KeyboardEvent(ty, {
-                  key: k,
-                  code: k,
-                  keyCode: k === 'Escape' ? 27 : 40,
-                  bubbles: true,
-                  composed: true,
-                  cancelable: true,
-                }),
-              );
-          },
-          press = (t) => {
-            for (const ty of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'])
-              t.dispatchEvent(
-                new (ty.startsWith('pointer') && typeof PointerEvent === 'function' ? PointerEvent : MouseEvent)(ty, {
-                  bubbles: true,
-                  composed: true,
-                  cancelable: true,
-                  button: 0,
-                  detail: 1,
-                }),
-              );
-          };
-        const steps = [() => key(e, 'ArrowDown'), () => press(ctl || e), ...(ctl ? [() => press(e)] : [])];
+        const ctl = controlOf(e, box);
+        const steps = [() => pressKey(e, 'ArrowDown'), () => press(ctl || e), ...(ctl ? [() => press(e)] : [])];
         for (const step of steps) {
           if (opts.length) break;
           step();
-          for (let i = 0; i < 4 && !opts.length; i++) {
-            await new Promise((r) => setTimeout(r, 50));
-            opts = discover();
-          }
+          const rows = await steadyRows(discover, 4);
+          opts = partOfList(rows) ? [] : pick(rows);
+          // Part of a long list: opening it another way shows no more of it.
+          if (rows.length && !opts.length) break;
         }
-        key(e, 'Escape');
-        await new Promise((r) => setTimeout(r, 60));
-        if (e.hasAttribute('aria-expanded') ? e.getAttribute('aria-expanded') === 'true' : discover().length) press(ctl || e);
+        opened.push(
+          ...(await closeDropdown(() => e, { before: shownBefore, control: ctl, rows: () => discover().length > 0, always: true })),
+        );
         if (previous && previous !== e && previous.isConnected) previous.focus({ preventScroll: true });
         else if (previous !== e) e.blur();
         if (opts.length > 600) opts = [];
       }
       if (opts.length) f.options = [...new Set(opts)].map((label) => ({ value: label, label }));
-      f.existing = !placeholder(before);
+      f.existing = !vacant();
       f.existingValue = f.existing ? before : '';
       f.required =
         f.required ||
         e.getAttribute('aria-required') === 'true' ||
         !!e.closest('[data-input-type=select]')?.querySelector('input[required]');
     }
+    // The popups opened above may still be fading out: the next scan would take their search box and rows for part of the form.
+    await untilGone(() => opened);
 
     // A file field whose upload zone already shows an attached file (a file name next to a delete/remove/replace control) counts as answered, and so does the site's resume-import button.
     const attachedFile = (x) => {
@@ -2825,8 +3277,6 @@ async function pageAgent(mode, ...agentArgs) {
     return { url: location.href, fields: out };
   }
   async function fillPage(items, url) {
-    // An application form shown in a popup (modal dialog): the Escape key would close the whole popup, form included, so it is never sent to anything inside one.
-    const modalOf = (x) => x?.closest?.('dialog[open],[aria-modal=true]') || null;
     if (location.href !== url) throw Error('Page changed; rescan');
     globalThis.__applypilotStop = false;
     const results = [];
@@ -2938,8 +3388,7 @@ async function pageAgent(mode, ...agentArgs) {
       setter ? setter.call(x, v) : (x.value = v);
       for (const n of ['input', 'change', 'blur']) x.dispatchEvent(new Event(n, { bubbles: true, composed: true }));
     };
-    // After typing a phone number: make the widget's country match the number's +code, then verify code + digits.
-    const pause = (ms) => new Promise((r) => setTimeout(r, ms)); // Dates: every reading of a date text as YYYY-MM-DD (DD/MM and MM/DD both kept when ambiguous).
+    // Dates: every reading of a date text as YYYY-MM-DD (DD/MM and MM/DD both kept when ambiguous).
     const parseDates = (raw) => {
       const t = String(raw || '').replace(/(\d)(?:st|nd|rd|th)\b/gi, '$1');
       const M = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
@@ -3061,7 +3510,9 @@ async function pageAgent(mode, ...agentArgs) {
       }
       x.blur?.();
       for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'])
-        (modal || document.body).dispatchEvent(new MouseEvent(t, { bubbles: true, composed: true, cancelable: true, view: window }));
+        (modal ? spotIn(modal, x) || modal : document.body).dispatchEvent(
+          new MouseEvent(t, { bubbles: true, composed: true, cancelable: true, view: window }),
+        );
       await pause(120);
     };
     // Hidden <select> behind a widget (Select2, Chosen, Choices…): the widget beside it, and the select behind a widget element.
@@ -3218,6 +3669,7 @@ async function pageAgent(mode, ...agentArgs) {
       }
       return '';
     };
+    // After typing a phone number: make the widget's country match the number's +code, then verify code + digits.
     const phoneFix = async (x, want) => {
       const c = phoneBox(x);
       if (!c) return '';
@@ -3370,23 +3822,24 @@ async function pageAgent(mode, ...agentArgs) {
     let refreshed = null;
     const signature = (f) => JSON.stringify([norm(f.question), f.type, (f.options || []).map((o) => [norm(o.label), String(o.value)])]);
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    // The fields the last scan found for this item: the same question, type and options. The scans during a fill open no dropdown (that
+    // would put other lists on the page just before one is chosen from), so options that were read by opening one are missing there:
+    // the question and type then decide, as long as the options do not say otherwise.
+    const sameAs = (a) => {
+      const exact = refreshed.filter((f) => signature(f) === signature(a));
+      if (exact.length) return exact;
+      const labels = (f) => (f.options || []).map((o) => norm(o.label));
+      return refreshed.filter((f) => {
+        if (f.type !== a.type || norm(f.question) !== norm(a.question)) return false;
+        const x = labels(f),
+          y = labels(a);
+        return !x.length || !y.length || x.every((l) => y.includes(l)) || y.every((l) => x.includes(l));
+      });
+    };
     const refresh = async () => {
-      refreshed = (await scanPage()).fields;
+      refreshed = (await scanPage(true)).fields;
       for (const a of items) {
-        let m = refreshed.filter((f) => signature(f) === signature(a));
-        if (!m.length) {
-          const labels = (f) => (f.options || []).map((o) => norm(o.label));
-          m = refreshed.filter(
-            (f) =>
-              f.type === a.type &&
-              norm(f.question) === norm(a.question) &&
-              (() => {
-                const x = labels(f),
-                  y = labels(a);
-                return !x.length || !y.length || x.every((l) => y.includes(l)) || y.every((l) => x.includes(l));
-              })(),
-          );
-        }
+        const m = sameAs(a);
         if (a.recoverable && m.length === 1) a.id = m[0].id;
         else if (!a.recoverable && a.of > 1 && m.length === a.of && m[a.nth]) a.id = m[a.nth].id;
       }
@@ -3496,6 +3949,8 @@ async function pageAgent(mode, ...agentArgs) {
         (x.tagName === 'SELECT'
           ? !validOption(x.selectedOptions[0])
           : ['INPUT', 'TEXTAREA'].includes(x.tagName) && !String(x.value || '').trim());
+      // A dropdown that was answered on the site after the scan keeps that answer, as a text box does.
+      a.hadChoice = a.type === 'combobox' && !!refreshed.find((f) => f.id === a.id)?.existing;
     }
     // Files attached during this run: a second upload for the same file (an autofill box and the form's own Resume field) is still filled.
     const attachedNow = new Set();
@@ -3760,75 +4215,38 @@ async function pageAgent(mode, ...agentArgs) {
           .trim();
       const wanted = norm(a.value);
       if (!wanted) return 'Empty option';
-      let box = e;
-      for (let d = 0; d < 5 && box.parentElement; d++) {
-        if (box.parentElement.querySelectorAll('[role=combobox],select').length > 1) break;
-        box = box.parentElement;
-      }
-      let ctl = null;
-      for (let x = e.parentElement; x && x !== box.parentElement; x = x.parentElement) {
-        if (/(?:^|[\s_-])control(?:[\s_-]|$)/i.test(x.getAttribute('class') || '')) {
-          ctl = x;
-          break;
-        }
-      }
+      let box = fieldBox(e);
+      const ctl = controlOf(e, box);
       const shownNow = () =>
         norm(
           box.querySelector('[class*=single-value],[class*=singleValue],[class*=selection-item]:not([class*=placeholder])')?.textContent,
         );
+      const textOf = (x) => norm(x?.value || x?.getAttribute('aria-valuetext') || x?.innerText || x?.textContent);
       const current = norm(e.value || e.getAttribute('aria-valuetext')) || shownNow();
-      if (current === wanted) return 'Filled';
-      if (!a.overwrite && current && !/^(?:select|choose|please select|start typing)(?: an? option)?[.\s…-]*$/i.test(current))
-        return 'Skipped existing value';
-      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      // A button that shows the answer already is left alone: in some lists choosing the same row again clears it.
+      const chosen = () => (e && box ? chipsOf(e, box, a.question).map(norm) : []);
+      if (current === wanted || (e.tagName !== 'INPUT' && textOf(e) === wanted) || chosen().includes(wanted)) return 'Filled';
+      if (!a.overwrite && (a.hadChoice || !(placeholder(current) || (e.readOnly && invites(current))))) return 'Skipped existing value';
+      const wait = pause;
+      // Lists of other dropdowns that are on the page before this one is opened, with their rows.
+      const others = new Map();
       const options = () => {
         const wrap = e.closest('[role=combobox]');
-        const ids = [
-          ...new Set(
-            [
-              e.getAttribute('aria-controls'),
-              e.getAttribute('aria-owns'),
-              wrap?.getAttribute('aria-controls'),
-              wrap?.getAttribute('aria-owns'),
-            ]
-              .filter(Boolean)
-              .join(' ')
-              .split(/\s+/)
-              .filter(Boolean),
-          ),
-        ];
-        const roots = ids.map((id) => document.getElementById(id)).filter(Boolean);
+        const roots = [...new Set([...popupsOf(e), ...(wrap && wrap !== e ? popupsOf(wrap) : [])])];
         const local = Array.from(box.querySelectorAll('[role=listbox]'));
-        const scope = roots.length ? roots : local.length ? local : Array.from(document.querySelectorAll('[role=listbox]'));
-        let l = scope.flatMap((r) => Array.from(r.querySelectorAll(roots.length ? '[role=option],[role=menuitemradio]' : '[role=option]')));
-        const more = (roots, found) =>
-          roots.flatMap((r) => {
-            const own = found.filter((o) => r.contains(o));
-            let c = r.parentElement;
-            for (let d = 0; d < 2 && c && c !== document.body && c !== document.documentElement; d++, c = c.parentElement) {
-              const v = Array.from(c.querySelectorAll('[class*=option]')).filter((o) => {
-                if (!o.getClientRects().length || o.matches('[role=listbox]') || o.querySelector('[role=listbox]')) return false;
-                const up = o.parentElement?.closest('[class*=option]');
-                return !up || !c.contains(up);
-              });
-              if (v.length > own.length) return v;
-            }
-            return own;
-          });
-        l = [
+        const scope = roots.length
+          ? roots
+          : local.length
+            ? local
+            : Array.from(document.querySelectorAll('[role=listbox]')).filter(
+                (l) => others.get(l) !== l.textContent && (onScreen(l) || [...l.querySelectorAll('[role=option]')].some(onScreen)),
+              );
+        const l = [
           ...new Set(
-            more(
-              scope,
-              [...new Set(l)].filter((o) => o.getClientRects().length),
-            ),
+            scope.flatMap((r) => Array.from(r.querySelectorAll(roots.length ? '[role=option],[role=menuitemradio]' : '[role=option]'))),
           ),
-        ];
-        return l.filter(
-          (o) =>
-            o.getClientRects().length &&
-            o.getAttribute('aria-disabled') !== 'true' &&
-            !/\bdisabled\b|-disabled\b/.test(o.getAttribute('class') || ''),
-        );
+        ].filter((o) => o.getClientRects().length);
+        return [...new Set(moreRows(e, scope, l))].filter((o) => o.getClientRects().length && !offRow(o));
       };
       const optText = (o) =>
         o.querySelector('[data-role=option-label]')?.textContent || o.getAttribute('aria-label') || o.innerText || o.textContent;
@@ -3846,37 +4264,36 @@ async function pageAgent(mode, ...agentArgs) {
         }
         return null;
       };
-      const key = (t, k) => {
-          if (k === 'Escape' && modalOf(t)) return;
-          for (const ty of ['keydown', 'keyup'])
-            t.dispatchEvent(
-              new KeyboardEvent(ty, {
-                key: k,
-                code: k,
-                keyCode: k === 'Escape' ? 27 : 40,
-                bubbles: true,
-                composed: true,
-                cancelable: true,
-              }),
-            );
-        },
-        press = (t) => {
-          for (const ty of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'])
-            t.dispatchEvent(
-              new (ty.startsWith('pointer') && typeof PointerEvent === 'function' ? PointerEvent : MouseEvent)(ty, {
-                bubbles: true,
-                composed: true,
-                cancelable: true,
-                button: 0,
-                detail: 1,
-              }),
-            );
-        };
-      const openers = [() => key(e, 'ArrowDown'), () => press(ctl || e), ...(ctl ? [() => press(e)] : [])];
+      // The search box of the popup (Typeform, cmdk): one that says it searches, or the popup's only box, when it is empty. Any other box
+      // there ("Other, please specify", the street of an address) is a field of the site.
+      const searchBox = () => {
+        const named = popupsOf(e);
+        const boxes = (named.length ? named : popupsShown().filter((p) => !before.has(p)))
+          .flatMap((r) => [...r.querySelectorAll('input[type=text],input[type=search],input:not([type])')])
+          .filter((x) => !x.disabled && !x.readOnly && x.getClientRects().length);
+        const names = (x) => [x.placeholder, x.getAttribute('aria-label'), x.name, x.id].join(' ');
+        const says = (x) =>
+          x.matches('[type=search],[role=searchbox],[cmdk-input]') || /(?<!re)search|filter|find|\btype (?:to|or|here)\b/i.test(names(x));
+        const plain = (x) => !x.value && !x.hasAttribute('data-applypilot') && !/\b(?:other|specify|add|new|custom)\b/i.test(names(x));
+        return (
+          boxes.find(says) ||
+          boxes.find((x) => plain(x) && x.matches('[role=combobox],[aria-autocomplete]')) ||
+          (boxes.length === 1 && plain(boxes[0]) ? boxes[0] : null)
+        );
+      };
+      const openers = [() => pressKey(e, 'ArrowDown'), () => press(ctl || e), ...(ctl ? [() => press(e)] : [])];
+      // A list that is on the page while this dropdown says it is closed is another one's: it is fading out, or was left open.
+      if (e.getAttribute('aria-expanded') === 'false') {
+        for (let i = 0; i < 10 && options().some(onScreen); i++) await wait(50);
+        for (const l of document.querySelectorAll('[role=listbox]')) if (onScreen(l)) others.set(l, l.textContent);
+      }
+      const before = new Set([...popupsShown(), ...popupsOf(e).filter(onScreen)]),
+        wasOpen = e.getAttribute('aria-expanded') === 'true';
       e.focus();
       let match = null;
       for (const open of openers) {
-        if (options().length) break;
+        // Open, with its rows still to come: another press would close it.
+        if (options().length || (!wasOpen && e.getAttribute('aria-expanded') === 'true')) break;
         open();
         for (let i = 0; i < 5 && !options().length; i++) await wait(60);
       }
@@ -3889,6 +4306,8 @@ async function pageAgent(mode, ...agentArgs) {
             loaded = true;
             break;
           }
+          // A popup with a search box can list nothing until something is typed there.
+          if (i >= 5 && searchBox()) break;
           if (i % 10 === 9 && e.hasAttribute('aria-expanded') && e.getAttribute('aria-expanded') !== 'true') press(e);
         }
       }
@@ -3911,30 +4330,26 @@ async function pageAgent(mode, ...agentArgs) {
           }
         }
       }
-      // A trigger button whose popup has its own search box (Typeform, cmdk/Radix "Type or select an option"): type the answer there.
-      if (!match && e.tagName !== 'INPUT' && !globalThis.__applypilotStop) {
-        const search = [e.getAttribute('aria-controls'), e.getAttribute('aria-owns')]
-          .filter(Boolean)
-          .join(' ')
-          .split(/\s+/)
-          .map((id) => id && document.getElementById(id))
-          .filter(Boolean)
-          .flatMap((r) => [...r.querySelectorAll('input[type=text],input[type=search],input:not([type]),input[role=combobox]')])
-          .find((x) => !x.disabled && !x.readOnly && x.getClientRects().length);
+      // A dropdown whose popup has its own search box (Typeform, cmdk/Radix "Type or select an option"): type the answer there.
+      let searched = false;
+      if (!match && !typeable && !globalThis.__applypilotStop) {
+        const search = searchBox();
         if (search) {
-          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-          search.focus();
-          setter.call(search, a.value.trim());
-          search.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-          for (let i = 0; i < 30 && !match; i++) {
-            await wait(100);
-            match = choose(options());
-          }
-          if (match) loaded = true;
-          else if (search.isConnected) {
-            setter.call(search, '');
+          searched = true;
+          const had = search.value;
+          const write = (v) => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(search, v);
             search.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+          };
+          search.focus();
+          write(a.value.trim());
+          for (let i = 0, n = loaded ? 30 : 50; i < n && !match; i++) {
+            await wait(100);
+            const list = options();
+            if (list.length) loaded = true;
+            match = choose(list);
           }
+          if (!match && search.isConnected) write(had);
         }
       }
       if (!match && e.tagName === 'INPUT' && !e.readOnly) {
@@ -3942,7 +4357,7 @@ async function pageAgent(mode, ...agentArgs) {
         const type = async (q, pickFn) => {
           setter.call(e, q);
           e.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-          if (!options().length) key(e, 'ArrowDown');
+          if (!options().length) pressKey(e, 'ArrowDown');
           for (let i = 0; i < 30; i++) {
             await wait(100);
             const m = pickFn(options());
@@ -3967,7 +4382,7 @@ async function pageAgent(mode, ...agentArgs) {
           const v = a.value.trim();
           setter.call(e, v);
           e.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-          key(e, 'Escape');
+          if (!modalOf(e)) pressKey(e, 'Escape');
           e.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
           e.dispatchEvent(new FocusEvent('focusout', { bubbles: true, composed: true }));
           e.blur();
@@ -3981,34 +4396,40 @@ async function pageAgent(mode, ...agentArgs) {
       }
       if (!match && !e.isConnected)
         return 'The site removed this field while filling (it usually depends on another answer). Nothing to do unless it comes back';
+      const close = (always) => closeDropdown(() => e, { before, control: ctl, rows: () => options().length > 0, always });
       if (!match) {
-        key(e, 'Escape');
-        await wait(60);
-        if (e.hasAttribute('aria-expanded') ? e.getAttribute('aria-expanded') === 'true' : options().length) press(ctl || e);
+        const left = await close(true);
         e.blur();
-        return !loaded && !typeable
-          ? 'Dropdown has no options yet; the site may still be loading them. Fill again in a moment'
-          : 'No unique matching dropdown option; select manually';
+        await untilGone(() => left);
+        if (loaded || typeable) return 'No unique matching dropdown option; select manually';
+        return searched
+          ? 'The search in this dropdown found no match; choose an option on the site'
+          : 'Dropdown has no options yet; the site may still be loading them. Fill again in a moment';
       }
-      const picked = norm(optText(match));
+      const picked = norm(optText(match)),
+        was = textOf(e),
+        wasMarked = match.getAttribute('aria-selected') === 'true';
       press(match);
       await wait(200);
       if (match.getAttribute('role') === 'menuitemradio' && e.isConnected && e.getAttribute('aria-expanded') === 'true') {
-        key(e, 'Escape');
-        await wait(60);
-        if (e.getAttribute('aria-expanded') === 'true') press(ctl || e);
+        await close(false);
         await wait(60);
       }
       if (!e.isConnected) {
         await refresh();
         e = locate(a.id)[0];
       }
-      const actual = norm(e?.value || e?.getAttribute('aria-valuetext') || e?.innerText || e?.textContent);
-      box = e;
-      for (let d = 0; box && d < 5 && box.parentElement; d++) {
-        if (box.parentElement.querySelectorAll('[role=combobox],select').length > 1) break;
-        box = box.parentElement;
+      await untilGone(() =>
+        [...(e ? popupsOf(e) : []), ...document.querySelectorAll('[role=listbox],[role=menu],[role=dialog]')].filter(
+          (p) => !before.has(p) && !p.contains(e),
+        ),
+      );
+      if (!e?.isConnected) {
+        await refresh();
+        e = locate(a.id)[0];
       }
+      const actual = textOf(e);
+      box = e && fieldBox(e);
       const shown = norm(
         box?.querySelector('[class*=single-value],[class*=singleValue],[class*=selection-item]:not([class*=placeholder])')?.textContent,
       );
@@ -4018,11 +4439,18 @@ async function pageAgent(mode, ...agentArgs) {
           .map((n) => n.textContent)
           .join(' '),
       );
-      const chips = [...(box?.querySelectorAll('[class*=multi-value],[class*=multiValue],[class*=MultiValue]') || [])].map((c) =>
-        norm(c.textContent),
-      );
+      const chips = chosen();
       const bk = backingSelect(e);
-      return (bk && norm(bk.selectedOptions[0]?.text) === picked) ||
+      // aria-selected also marks a row that is only highlighted. It counts when the press set it and the dropdown does not go on showing
+      // its prompt, or when the dropdown now shows something else than before ("1 selected").
+      const prompt = !!actual && (placeholder(actual) || invites(actual)),
+        changed = !!actual && actual !== was && !prompt;
+      const taken =
+        match.isConnected &&
+        (match.getAttribute('aria-checked') === 'true' ||
+          (match.getAttribute('aria-selected') === 'true' && (changed || (!wasMarked && !prompt && !match.matches('[cmdk-item]')))));
+      const filled =
+        (bk && norm(bk.selectedOptions[0]?.text) === picked) ||
         chips.includes(picked) ||
         chips.includes(wanted) ||
         (own && (own === picked || own === wanted)) ||
@@ -4035,9 +4463,10 @@ async function pageAgent(mode, ...agentArgs) {
           picked.startsWith(actual) &&
           /^[\s,(–-]/.test(picked.slice(actual.length) + ' ') &&
           !/^(?:select|choose|search)/.test(actual)) ||
-        (match.isConnected && (match.getAttribute('aria-selected') === 'true' || match.getAttribute('aria-checked') === 'true'))
-        ? 'Filled'
-        : 'Selection clicked; verify';
+        taken;
+      // A list for several choices stays open after one.
+      if (!wasOpen && e?.isConnected && e.getAttribute('aria-expanded') === 'true') await close(false);
+      return filled ? 'Filled' : 'Selection clicked; verify';
     }
     // Native radio buttons.
     async function fillRadio(a, e, els) {
@@ -4279,8 +4708,10 @@ async function pageAgent(mode, ...agentArgs) {
                 els[0]?.tagName !== 'SELECT' &&
                 els.length !== a.options.length)
             ) {
-              refreshed = (await scanPage()).fields;
-              const matches = refreshed.filter((f) => signature(f) === signature(a));
+              refreshed = (await scanPage(true)).fields;
+              // A dropdown is filled by the text of its answer. Anything else is filled by position, so its options must be the same ones.
+              const found = (x) => (x.type === 'combobox' ? sameAs(x) : refreshed.filter((f) => signature(f) === signature(x)));
+              const matches = found(a);
               // A repeated field (the same name in every work-experience block) is found again by its position among its twins, as long as their number is unchanged.
               const match = a.recoverable
                 ? matches.length === 1
@@ -4302,7 +4733,7 @@ async function pageAgent(mode, ...agentArgs) {
               // Refresh identifiers for remaining approved items only when identity is unique.
               for (const next of items) {
                 if (next === a) continue;
-                const candidates = refreshed.filter((f) => signature(f) === signature(next));
+                const candidates = found(next);
                 if (next.recoverable && candidates.length === 1) next.id = candidates[0].id;
                 else if (!next.recoverable && next.of > 1 && candidates.length === next.of && candidates[next.nth])
                   next.id = candidates[next.nth].id;
@@ -4335,7 +4766,7 @@ async function pageAgent(mode, ...agentArgs) {
     }
     return results;
   }
-  return mode === 'scan' ? scanPage() : fillPage(...agentArgs);
+  return mode === 'scan' ? scanPage(...agentArgs) : fillPage(...agentArgs);
 }
 const scanPage = { agent: 'scan' },
   fillPage = { agent: 'fill' };
@@ -6158,7 +6589,7 @@ async function followUp(auto, signal, round = 0) {
   if (!target || t.id !== target.id || !(await samePage(t))) return;
   let now = null;
   try {
-    now = (await run(t, scanPage, [], target.frameId))?.fields;
+    now = (await run(t, scanPage, [true], target.frameId))?.fields;
   } catch {}
   if (!now?.length) return;
   const qk = (f) => f.type + '|' + String(f.question).trim().toLowerCase(),
@@ -6575,21 +7006,86 @@ function verifiedValue(f, info) {
   const v = values.length === 1 ? values[0] : '';
   return v && (!f.maxLength || v.length <= f.maxLength) && !/^\[|^n\/a$/i.test(v) ? v : '';
 }
-function parseAnswers(result) {
-  if (typeof result !== 'string') throw Error('Provider returned no text');
-  let text = result.trim().replace(/^```(?:json)?\s*|\s*```$/gi, '');
-  let data;
-  try {
-    data = JSON.parse(text);
-  } catch {
-    const start = text.indexOf('['),
-      end = text.lastIndexOf(']');
-    if (start < 0 || end < start) throw Error('Provider did not return JSON answers');
-    data = JSON.parse(text.slice(start, end + 1));
+// The answers in a model's reply, as a list. Models put other things around the list: their reasoning, a sentence, a code block, an object
+// ({"fields":[…]}), a remark between two answers; or they send one object after another. The reading that answers most of the asked
+// ids is taken. Line breaks, stray quotation marks and trailing commas in the JSON are repaired as in tailoring.
+function parseAnswers(reply, ids = []) {
+  const asked = new Set(ids.map(String));
+  const isAnswer = (x) => !!x && typeof x === 'object' && !Array.isArray(x) && ['id', 'value', 'answer'].some((k) => k in x);
+  const answersIn = (v) => {
+    if (Array.isArray(v)) return v.filter(isAnswer);
+    if (!v || typeof v !== 'object') return [];
+    // An object around the list ({"answers":[…]}, {"fields":[…]}), or one answer.
+    const inside = Object.values(v)
+      .map((x) => (Array.isArray(x) ? x.filter(isAnswer) : []))
+      .reduce((a, b) => (b.length > a.length ? b : a), []);
+    return v.id == null && inside.length ? inside : isAnswer(v) ? [v] : [];
+  };
+  // The end of the {…} or […] that starts at i, or 0 when it does not end.
+  const endOf = (t, i) => {
+    let depth = 0,
+      str = false;
+    for (let k = i; k < t.length; k++) {
+      const c = t[k];
+      if (str) {
+        if (c === '\\') k++;
+        else if (c === '"') str = false;
+      } else if (c === '"') str = true;
+      else if (c === '{' || c === '[') depth++;
+      else if ((c === '}' || c === ']') && --depth === 0) return k + 1;
+    }
+    return 0;
+  };
+  // A quotation mark inside an answer (code: name={{ a: "Jane" }}) can make its piece end too early. The rest of that answer then
+  // follows, up to its own closing quotation mark: such a piece is a cut-off answer and is not used.
+  const cutOff = (rest) => {
+    const next = rest.match(/^\s*,?\s*\{\s*"id"\s*:\s*"?([^",}]*)/);
+    return !(next && asked.has(next[1].trim())) && /"\s*(?:[}\]]|,\s*")/.test(rest);
+  };
+  const read = (t, repaired) => {
+    let found = [];
+    for (let i = 0; i < t.length; i++) {
+      if (t[i] !== '{' && t[i] !== '[') continue;
+      const end = endOf(t, i);
+      if (!end) continue;
+      let v;
+      try {
+        v = JSON.parse(t.slice(i, end));
+      } catch {
+        continue;
+      }
+      const list = answersIn(v);
+      if (list.length && !((repaired || t[i] === '{') && cutOff(t.slice(end)))) {
+        // The same question answered again further on: the later answer is the model's final one.
+        const again = new Set(list.map((x) => String(x.id)));
+        found = [...found.filter((x) => x.id == null || !again.has(String(x.id))), ...list];
+      }
+      i = end - 1;
+    }
+    return found;
+  };
+  const text = String(reply),
+    thought = text.toLowerCase().lastIndexOf('</think>'),
+    // Reasoning that never ends holds drafts only.
+    said = thought >= 0 ? text.slice(thought + 8) : text.replace(/^\s*<think>[^]*$/i, '');
+  const start = said.search(/\[\s*\{\s*"|\{\s*"/);
+  let best = [],
+    most = -1;
+  for (const get of [
+    () => read(said, false),
+    // The repair helper comes from tailor.js (loaded before this file); without it only valid JSON is read.
+    () => (start >= 0 && typeof tailorRepairJson === 'function' ? read(tailorRepairJson(said.slice(start)), true) : []),
+  ]) {
+    const list = get(),
+      hits = new Set(list.map((x) => String(x.id)).filter((id) => asked.has(id))).size;
+    if (list.length && hits > most) {
+      best = list;
+      most = hits;
+    }
+    if (most >= Math.max(1, asked.size)) break;
   }
-  if (!Array.isArray(data)) data = data.answers;
-  if (!Array.isArray(data)) throw Error('Provider returned an unexpected answer format');
-  return data;
+  if (!best.length) throw Error('Invalid batch JSON');
+  return best;
 }
 function normalizeAnswer(a, f) {
   if (f.type === 'checkbox-group') {
@@ -6867,35 +7363,10 @@ async function generate(auto = false, signal, retryOnly = false, autoRetried = f
       { tokens: batch.length === 1 ? 4096 : Math.min(8192, 1500 * batch.length), patient: true },
     );
     signal.throwIfAborted();
-    let parsed;
-    const raw = result.trim().replace(/^```(?:json)?\s*|\s*```$/gi, '');
-    // Line breaks or a stray quotation mark inside a long answer, a comma before ] or }, or one object instead of a list
-    // (a batch of one) are repaired as in tailoring, instead of losing the whole batch.
-    {
-      const start = raw.indexOf('['),
-        end = raw.lastIndexOf(']');
-      // The text from [ to ] is the list only when no { comes before it; otherwise it is an array inside one answer.
-      const brace = raw.indexOf('{');
-      const list = start >= 0 && end > start && (brace < 0 || start < brace) ? raw.slice(start, end + 1) : '';
-      // The repair helpers come from tailor.js (loaded before this file); without them only plain parsing is tried.
-      const fix = typeof tailorRepairJson === 'function' ? tailorRepairJson : () => '',
-        first = typeof tailorFirstObject === 'function' ? tailorFirstObject : () => '';
-      const tries = [raw, list, list && fix(list), fix(raw), first(raw), first(fix(raw))];
-      const answers = (v) =>
-        !!v && typeof v === 'object' && (!Array.isArray(v) || v.every((x) => x && typeof x === 'object' && !Array.isArray(x)));
-      for (const t of tries.filter(Boolean)) {
-        try {
-          const v = JSON.parse(t);
-          if (answers(v)) {
-            parsed = v;
-            break;
-          }
-        } catch {}
-      }
-      if (parsed === undefined) throw Error('Invalid batch JSON');
-    }
-    if (Array.isArray(parsed?.answers)) parsed = parsed.answers;
-    if (!Array.isArray(parsed)) parsed = [parsed];
+    const parsed = parseAnswers(
+      result,
+      batch.map(({ i }) => i),
+    );
     const missing = [];
     for (const { f, i } of batch) {
       if (answers[i]?.userEdited) {
@@ -6910,6 +7381,8 @@ async function generate(auto = false, signal, retryOnly = false, autoRetried = f
         continue;
       }
       answers[i] = normalizeAnswer(entry, f);
+      // The AI's own words can repeat what the profile says: a problem report leaves them out.
+      if (entry?.note && answers[i].note === String(entry.note)) answers[i].aiNote = true;
       changes.set(i, answers[i].value ? 'new' : 'attention');
     }
     render();
@@ -6917,7 +7390,7 @@ async function generate(auto = false, signal, retryOnly = false, autoRetried = f
       if (batch.length === 1) throw Error('Missing answer ID');
       for (const item of missing) {
         if (halt || signal.aborted) break;
-        await processBatch([item]);
+        await askAlone(item);
       }
     }
     const long = batch.filter(({ i }) => answers[i]?.tooLong && !shortened.has(i));
@@ -6941,6 +7414,22 @@ async function generate(auto = false, signal, retryOnly = false, autoRetried = f
       render();
     }
   }
+  // One question of a batch asked again on its own: when that fails too, the note says so and the other questions go on.
+  async function askAlone(item) {
+    try {
+      await processBatch([item]);
+    } catch (e) {
+      if (signal.aborted) return;
+      errors.push(e.message);
+      if (e.providerUnavailable || [401, 403, 429].includes(e.httpStatus) || /consent|API key/i.test(e.message)) halt = true;
+      if (e.providerUnavailable || e.httpStatus === 429) cooled = true;
+      if (changes.get(item.i) === 'pending' && !answers[item.i]?.userEdited) {
+        answers[item.i] = { note: 'Generation failed: ' + e.message };
+        changes.set(item.i, 'attention');
+        render();
+      }
+    }
+  }
   async function worker() {
     while (next < batches.length && !halt && !signal.aborted) {
       const batch = batches[next++];
@@ -6952,20 +7441,13 @@ async function generate(auto = false, signal, retryOnly = false, autoRetried = f
         if (!e.providerUnavailable && !e.httpStatus && batch.length > 1) {
           for (const item of batch) {
             if (halt || signal.aborted) break;
-            if (changes.get(item.i) !== 'pending') continue;
-            try {
-              await processBatch([item]);
-            } catch (x) {
-              errors.push(x.message);
-              if (x.providerUnavailable || [401, 403, 429].includes(x.httpStatus)) halt = true;
-              if (x.providerUnavailable || x.httpStatus === 429) cooled = true;
-            }
+            if (changes.get(item.i) === 'pending') await askAlone(item);
           }
-        } else {
-          errors.push(e.message);
-          if (e.providerUnavailable || [401, 403, 429].includes(e.httpStatus) || /consent|API key/i.test(e.message)) halt = true;
-          if (e.providerUnavailable || e.httpStatus === 429) cooled = true;
+          continue;
         }
+        errors.push(e.message);
+        if (e.providerUnavailable || [401, 403, 429].includes(e.httpStatus) || /consent|API key/i.test(e.message)) halt = true;
+        if (e.providerUnavailable || e.httpStatus === 429) cooled = true;
         for (const { i } of batch)
           if (changes.get(i) === 'pending' && !answers[i]?.userEdited) {
             answers[i] = { note: 'Generation failed: ' + e.message };
@@ -7198,7 +7680,7 @@ async function fill(verifiedOnly = false, signal) {
   if (kept.length) {
     let now = null;
     try {
-      now = (await run(t, scanPage, [], target.frameId))?.fields;
+      now = (await run(t, scanPage, [true], target.frameId))?.fields;
     } catch {}
     const key = (f) => f.type + '|' + String(f.question).trim().toLowerCase();
     for (const a of kept) {
@@ -7222,7 +7704,7 @@ async function fill(verifiedOnly = false, signal) {
   if (chosen.length) {
     let now = null;
     try {
-      now = (await run(t, scanPage, [], target.frameId))?.fields;
+      now = (await run(t, scanPage, [true], target.frameId))?.fields;
     } catch {}
     const key = (f) => f.type + '|' + String(f.question).trim().toLowerCase() + '|' + JSON.stringify(f.options);
     for (const a of chosen) {
@@ -8309,7 +8791,7 @@ $('finderreport').onclick = guard(async () => {
     overrides: { title: $('findertitle').value.trim(), company: $('findercompany').value.trim() },
     caughtJob: caught ? { ...caught, description: String(caught.description || '').slice(0, 6000) } : null,
     search: finderReport,
-    statusLog: reportLog.slice(-40),
+    statusLog: reportLog.slice(-40).map(withoutAnswer),
   };
   const json = reportClean(report, secrets, keys);
   const host = (() => {
@@ -8333,6 +8815,18 @@ $('finderreport').onclick = guard(async () => {
       ' diagnostic lines). Profile details and API keys are removed. Check the file before sharing.',
   );
 });
+// Notes and messages in a report: ApplyPilot's own words, without the answer some of them quote.
+const withoutAnswer = (t) =>
+  String(t || '')
+    .replace(
+      /\b(already has|pre-selected|site filled|site value|Profile says|draft says) ".*?"(?=[.,;]|$| (?:selected for|here \(|when you)\b| here)/gs,
+      '$1 "[redacted]"',
+    )
+    .replace(
+      /\b(AI suggested|AI date|draft says|Clicked|did not take) (?!").*?(?=; (?:choose an available|enter a number|the slider goes|verify selection|set it on)| not recognised; enter)/gs,
+      '$1 [redacted]',
+    )
+    .replace(/\b(Matched [\w' -]{2,60}) \(.*?\)(?=; review|\.(?:\s|$))/gs, '$1 ([redacted])');
 $('report').onclick = guard(async () => {
   const t = await tab();
   let frameId = 0,
@@ -8350,7 +8844,12 @@ $('report').onclick = guard(async () => {
   const { secrets, keys } = await reportWords();
   let snapshot;
   try {
-    snapshot = await run(t, snapshotForm, [secrets], frameId);
+    const said = (f, v) => [v, (f.options || []).find((o) => String(o.value) === String(v))?.label],
+      picked = [...(scan?.fields || []), ...fields]
+        .flatMap((f) => said(f, f.existingValue))
+        .concat(fields.flatMap((f, i) => said(f, answers[i]?.value)))
+        .filter((v) => typeof v === 'string' && v.trim());
+    snapshot = await run(t, snapshotForm, [secrets, picked], frameId);
   } catch (e) {
     snapshot = { error: e.message };
   }
@@ -8373,7 +8872,11 @@ $('report').onclick = guard(async () => {
           question: f.question,
           answered: !!String(e?.value ?? '').trim(),
           approved: !!$('approve' + i)?.checked,
-          note: box?.querySelector('.note')?.textContent || '',
+          note: withoutAnswer(
+            answers[i]?.aiNote
+              ? box?.querySelector('.note')?.textContent.replace(answers[i].note, '[note written by the AI]')
+              : box?.querySelector('.note')?.textContent,
+          ),
         };
       });
   const report = {
@@ -8408,7 +8911,7 @@ $('report').onclick = guard(async () => {
     },
     cards,
     aiUse: { ...appTokens },
-    statusLog: reportLog.slice(),
+    statusLog: reportLog.map(withoutAnswer),
     snapshot,
   };
   const json = reportClean(report, secrets, keys);
