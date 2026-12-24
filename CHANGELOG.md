@@ -783,3 +783,13 @@ Forms that repeat the same fields, and a résumé that was uploaded again on eve
 - Scan: plain radio boxes whose question is ordinary text above them are listed under that question; "Select one option." and "Select all that apply." are not taken for a question, also for tick boxes.
 - Scan: a real question about languages is no longer hidden when the application stands in the page header and another dropdown mentions a search.
 - Scan: the language menu of the site is left out in more places: on steps with nothing to type in, on pages that only show a job or an upload, in a small form of its own, beside a country list, a theme switch, a log-in or a job search with CV upload, and when the application stands in the footer or a second header. In any doubt it is still listed.
+
+### v0.5.48
+
+- AI: when the provider does not offer a model to the account (HTTP 404), the other saved model is asked, also when that one failed a moment ago. Before, the whole request failed. When neither is offered, the message says so at once instead of waiting.
+- Fill: a site that takes the * away from a filled box ("First Name *", then "First Name") no longer makes the question count as new, and the box is found again. Two questions that differ only in the * stay two.
+- Generate: "10+ years" for a small box that asks for years becomes "10". Ranges, months, "up to" and "less than" are left to you.
+- CAPTCHA: never sent to the AI and never remembered. Its card says to solve it on the website, it no longer blocks Submit, and the question before submitting reminds of it. It is recognised by its picture too, not only by its name.
+- Submit: messages the site shows after the click are written down, so a confirmation in a popup is recognised even when the popup is closed again (Zoho Recruit: "Success! Thank you. We will get back to you soon..."). Other words are shown in the panel and claim nothing.
+- Submit: when the site already says thank you and its form is still behind that message, the panel no longer asks to submit again, and pressing Submit again clicks nothing: a second application is avoided.
+- Problem report: also removed are your town and province, an address cut off in the middle ("jane.doe@"), the account at the AI provider, values that a site repeats in attributes of its own, and chosen skills.

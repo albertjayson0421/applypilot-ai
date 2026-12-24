@@ -524,6 +524,37 @@ async function submitPage(click) {
       )
       .filter((t) => t.length > 2);
   const old = new Set(alerts());
+  // A success message can stand in a popup that closes again after seconds: what the site shows after the click is written down.
+  const notices = () =>
+    [
+      ...document.querySelectorAll(
+        '[role=alert],[role=status],[role=dialog],[role=alertdialog],[aria-live=assertive],[aria-live=polite],dialog[open],[class*=success i],[class*=toast i],[class*=snackbar i],[class*=alert i]',
+      ),
+    ]
+      .filter((e) => visible(e) && !e.closest('button,a,[role=button]') && !e.querySelector('[data-applypilot]'))
+      // A site can keep the message ready on the page and only fade it in.
+      .filter((e) => {
+        const c = getComputedStyle(e);
+        return c.visibility !== 'hidden' && c.opacity !== '0';
+      })
+      .map((e) =>
+        String(e.innerText || e.textContent || '')
+          .replace(/\s+/g, ' ')
+          .trim(),
+      )
+      .filter((t) => t.length > 2 && t.length <= 600);
+  const seen = new Set(notices()),
+    said = (globalThis.__applypilotSaid = []);
+  // As long as the panel waits for the confirmation (SUBMIT_WATCH).
+  const until = Date.now() + 200000;
+  const listen = setInterval(() => {
+    if (Date.now() > until || globalThis.__applypilotSaid !== said) return clearInterval(listen);
+    for (const t of notices()) {
+      if (seen.has(t)) continue;
+      seen.add(t);
+      if (said.length < 10 && !said.some((x) => x.includes(t))) said.push(t);
+    }
+  }, 300);
   const invalidBefore = invalid();
   b.scrollIntoView({ block: 'center' });
   b.click();
@@ -540,8 +571,12 @@ async function submitPage(click) {
     alert: alert.slice(0, 200),
   };
 }
-function submitResult() {
-  const t = String(document.body?.innerText || document.body?.textContent || '').replace(/\s+/g, ' ');
+function submitResult(reset) {
+  if (reset) delete globalThis.__applypilotSaid;
+  const page = String(document.body?.innerText || document.body?.textContent || '').replace(/\s+/g, ' '),
+    // Messages shown since the click, also when their popup is closed by now (submitPage writes them down).
+    said = globalThis.__applypilotSaid || [];
+  const t = [page, ...said.filter((x) => !page.includes(x))].join(' \n');
   const all = [
     ...t.matchAll(
       /thank(?:s| you)(?: so much| very much)? for (?:applying|your (?:application|interest|submission))|(?:your )?application (?:has been |was |is )?(?:successfully )?(?:submitted|received|sent)\b|successfully (?:submitted|applied)|we(?:['’]ve| have) (?:successfully )?received your application|application complete\b|you(?:['’]ve| have)(?: now| successfully)? applied\b(?! (?:to|for|filters?)\b)/gi,
@@ -551,15 +586,60 @@ function submitResult() {
   // phrases: how often each confirmation wording is on the page. A form may itself say "Thank you for your interest in applying" before anything is submitted.
   const phrases = {};
   for (const x of all) phrases[x[0].toLowerCase()] = (phrases[x[0].toLowerCase()] || 0) + 1;
+  const snippets = all.slice(0, 20).map((x) => [x[0].toLowerCase(), t.slice(x.index, x.index + 110).trim()]);
+  // A message that came up after the click and begins with success or thanks (Zoho Recruit: "Success! Thank you. We will get back to
+  // you soon..."), without a word about a problem or about something else than the application.
+  for (const x of said)
+    if (
+      /^(?:success\b|thank(?:s| you)\b|congratulations\b)/i.test(x) &&
+      !/\b(?:error|fail\w*|unable|cannot|can['’]t|could ?n[o'’]t|not|wrong|again|invalid|missing|required|already|saved?|draft|profile|password|verif\w*|code|upload\w*|cookies?|subscri\w*|newsletter|alerts?|sign\w*|log(?:ged)? ?in|next step|continue)\b/i.test(
+        x,
+      )
+    ) {
+      phrases['message: ' + x] = 1;
+      snippets.push(['message: ' + x, x.slice(0, 110)]);
+    }
   return {
+    said: said.slice(0, 3).map((x) => x.slice(0, 200)),
     confirmation: m ? t.slice(m.index, m.index + 110).trim() : '',
     phrases,
-    snippets: all.slice(0, 20).map((x) => [x[0].toLowerCase(), t.slice(x.index, x.index + 110).trim()]),
+    snippets,
     left: [...document.querySelectorAll('[data-applypilot]')].filter(
       (e) => e.getClientRects().length || e.parentElement?.getClientRects().length,
     ).length,
   };
 }
+// The same question before and after the site changed its required mark ("First Name *" once empty, "First Name" once filled).
+const bareQuestion = (q) =>
+  String(q ?? '')
+    .trim()
+    .replace(/^\*\s*|\s*\*$/g, '')
+    .trim()
+    .toLowerCase();
+const questionKey = (f) => f.type + '|' + bareQuestion(f.question);
+// The fields of a list that ask what f asks: with the same required mark, or else without looking at it.
+const sameQuestion = (list, f, options = false) => {
+  const key = (x, q) => JSON.stringify([q, x.type, options ? x.options : 0]),
+    exact = (x) => key(x, String(x.question).trim().toLowerCase()),
+    bare = (x) => key(x, bareQuestion(x.question));
+  const hit = list.filter((x) => exact(x) === exact(f));
+  return hit.length ? hit : list.filter((x) => bare(x) === bare(f));
+};
+// The fields of a scan that the earlier list did not have. The same name with the same mark is paired first, so a new "Name" beside
+// "Name *" is the new one.
+const newQuestions = (now, before) => {
+  const left = [...before];
+  const unpaired = (list, key) =>
+    list.filter((f) => {
+      const k = left.findIndex((x) => key(x) === key(f));
+      if (k >= 0) left.splice(k, 1);
+      return k < 0;
+    });
+  return unpaired(
+    unpaired(now, (x) => x.type + '|' + String(x.question).trim().toLowerCase()),
+    questionKey,
+  );
+};
 // The scanned form is still the one in the tab: same URL, or the site only rewrote its URL (for example Workable adds ?autofill after a resume import) and the page still holds the same questions.
 // Field ids cannot be used for this: every fill rescans the page and gives the fields new ids.
 async function samePage(t) {
@@ -571,9 +651,8 @@ async function samePage(t) {
     r = await run(t, scanPage, [true], target.frameId);
   } catch {}
   if (!r?.fields?.length) return false;
-  const key = (f) => f.type + '|' + String(f.question).trim().toLowerCase(),
-    now = new Set(r.fields.map(key)),
-    hit = fields.filter((f) => now.has(key(f))).length;
+  const now = new Set(r.fields.map(questionKey)),
+    hit = fields.filter((f) => now.has(questionKey(f))).length;
   if (hit * 2 < fields.length) return false;
   if (!target.frameId) target.frameUrl = r.url;
   target.url = t.url;
@@ -932,6 +1011,8 @@ function snapshotForm(secrets = [], picked = []) {
         '$1[redacted]',
       );
   };
+  // "Remove skill : Python": the answers a site names on the crosses that remove them, wherever else they stand.
+  const REMOVES = /^((?:remove|delete|deselect|unselect)\b[^:]{0,30}:\s*)(.+)$/i;
   const src = document.body;
   if (!src) return { url: location.href, title: '', html: '', bytes: 0, truncated: false, shadowHosts: 0 };
   const clone = src.cloneNode(true);
@@ -940,6 +1021,25 @@ function snapshotForm(secrets = [], picked = []) {
   const sh = globalThis.__applypilotShadow;
   const allOf = (n) => (sh ? [...sh.all(n, '*')] : [...n.querySelectorAll('*')]);
   const rootOf = (e) => (sh ? sh.rootOf(e) : e.shadowRoot);
+  // The box of each such answer: the nearest element around the cross that holds its words.
+  const chips = new Map();
+  for (const e of allOf(src)) {
+    const v = plain(e.getAttribute('aria-label')?.match(REMOVES)?.[2]).toLowerCase();
+    if (!v || /\.[a-z]{3,4}\b/i.test(v)) continue;
+    let a = e.parentElement;
+    for (let d = 0; a && d < 4 && !plain(a.textContent).toLowerCase().includes(v); d++) a = a.parentElement;
+    if (a && plain(a.textContent).toLowerCase().includes(v))
+      for (const x of [a, ...allOf(a)]) chips.set(x, (chips.get(x) || new Set()).add(v));
+  }
+  // Attributes of a site's own components that repeat the value of a box ("lt-prop-value").
+  const holds = (o, name, value) => {
+    const v = plain(value).toLowerCase();
+    if (chips.get(o)?.has(v)) return true;
+    if (!/^(?!data-|aria-)[a-z][\w:-]*[-_:](?:value|title|text)$/.test(name) || !v) return false;
+    return (
+      known.has(v) || (/value$/.test(name) && !prompt(value, true) && !/^(?:true|false|null|undefined|\d{1,3}|[a-z_]{1,12})$/.test(value))
+    );
+  };
   const tidy = (c) => {
     const walk = document.createTreeWalker(c, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_COMMENT);
     const nodes = [];
@@ -979,8 +1079,17 @@ function snapshotForm(secrets = [], picked = []) {
         )
           c.setAttribute('data-ap-hidden', '');
         if (o.hasAttribute('data-applypilot-menu')) c.setAttribute('data-ap-left-out', 'language menu of the site');
+        const row = !!o.closest('option,[role=option],[role=listbox]');
         for (const at of [...c.attributes]) {
           const n = at.name.toLowerCase();
+          if (n === 'aria-label' && REMOVES.test(at.value) && !/\.[a-z]{3,4}\b/i.test(at.value)) {
+            c.setAttribute(at.name, at.value.replace(REMOVES, '$1[redacted]'));
+            continue;
+          }
+          if (!row && holds(o, n, at.value)) {
+            c.setAttribute(at.name, '[redacted]');
+            continue;
+          }
           if (/^on|^data-applypilot/.test(n) || n === 'srcdoc' || n === 'srcset' || (n === 'src' && tag !== 'IFRAME'))
             c.removeAttribute(at.name);
           else if (/^(title|alt|placeholder|value|aria-label|aria-valuetext|aria-description)$/.test(n))
@@ -1004,6 +1113,8 @@ function snapshotForm(secrets = [], picked = []) {
           if (!(o.selected && o.defaultSelected && prompt(o.text, true))) c.removeAttribute('selected');
         } else if (o.isContentEditable && o.getAttribute('contenteditable') != null)
           c.textContent = o.textContent.trim() ? '[redacted]' : '';
+        if (chips.has(o) && !row)
+          for (const n of c.childNodes) if (n.nodeType === 3 && chips.get(o).has(plain(n.data).toLowerCase())) n.data = '[redacted]';
         unpick(o, c, drop);
         if ((o.matches(VALUES) || popupField(o) || removable(o)) && !o.closest('[role=option],[role=listbox]')) hideValue(o, c);
         if (o.matches('[aria-live]:not([aria-live=off]),[role=status],[role=log]')) hush(c);
@@ -1135,6 +1246,23 @@ $('grant').onclick = guard(async () => {
 // run(t, scanPage, [true], ...) is the quick scan: it says which questions are there and opens no dropdown.
 async function pageAgent(mode, ...agentArgs) {
   const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  // The text box of a site's own CAPTCHA: it says so itself, or it stands alone with the picture. reCAPTCHA and hCaptcha have no text box.
+  const captchaBox = (el) => {
+    const own = /(?<!re|h)captcha/i;
+    if (!el.matches('input') || !['text', 'search', 'number', 'tel'].includes(el.type) || el.getAttribute('role') === 'combobox')
+      return false;
+    if (own.test([el.id, el.name, el.placeholder, el.getAttribute('aria-label')].join(' '))) return true;
+    for (let b = el.parentElement, d = 0; b && d < 4 && !b.matches('form,main,body'); b = b.parentElement, d++) {
+      if (b.querySelectorAll('input:not([type=hidden]),select,textarea').length > 1) return false;
+      if (
+        [...b.querySelectorAll('img,canvas')].some((x) =>
+          own.test([x.id, x.getAttribute('class'), x.getAttribute('alt'), x.getAttribute('src')].join(' ')),
+        )
+      )
+        return true;
+    }
+    return false;
+  };
   // The popup that holds an application form: a dialog, or a box without any role that is fixed over the page. The Escape key would
   // close all of it and lose what was typed there, so Escape is never sent to anything inside one.
   const modalOf = (x) => {
@@ -2845,6 +2973,7 @@ async function pageAgent(mode, ...agentArgs) {
           Array.from(el.labels || []).some((l) => /\*\s*$/.test(l.textContent || '')) ||
           hostRequired(el),
         maxLength: el.maxLength > 0 ? el.maxLength : null,
+        ...(captchaBox(el) ? { captcha: true } : {}),
         ...((el.readOnly ||
           /flatpickr|pikaday|datepicker|yyyy|dd[-\/.]mm|mm[-\/.]dd/i.test([el.className, el.placeholder].join(' ')) ||
           !!el.closest('.ant-picker,.react-datepicker-wrapper,[class*=datepicker i],[class*=date-picker i]')) &&
@@ -4286,21 +4415,37 @@ async function pageAgent(mode, ...agentArgs) {
         (e.tagName === 'SELECT' && !!e.parentElement?.getClientRects().length) ||
         (['checkbox', 'radio'].includes(e.type) && Array.from(e.labels || []).some((l) => l.getClientRects().length)));
     let refreshed = null;
-    const signature = (f) => JSON.stringify([norm(f.question), f.type, (f.options || []).map((o) => [norm(o.label), String(o.value)])]);
+    const signature = (f, name) =>
+      JSON.stringify([name(f.question), f.type, (f.options || []).map((o) => [norm(o.label), String(o.value)])]);
+    // Some sites take the required mark away once a box is filled ("First Name *", then "First Name"): when the exact name does not find
+    // the field, the mark is left out. A field that another item asks for by its exact name is never taken instead.
+    const unmarked = (q) => norm(q).replace(/^\*\s*|\s*\*$/g, '');
+    const asked = (a, by) => {
+      const enough = (list) => (a.recoverable ? list.length > 0 : list.length === a.of),
+        exact = by(norm);
+      if (enough(exact)) return exact;
+      const near = by(unmarked).filter(
+        (f) => norm(f.question) === norm(a.question) || !items.some((o) => o.type === f.type && norm(o.question) === norm(f.question)),
+      );
+      return enough(near) ? near : exact;
+    };
+    const sameField = (a) => asked(a, (name) => refreshed.filter((f) => signature(f, name) === signature(a, name)));
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     // The fields the last scan found for this item: the same question, type and options. The scans during a fill open no dropdown (that
     // would put other lists on the page just before one is chosen from), so options that were read by opening one are missing there:
     // the question and type then decide, as long as the options do not say otherwise.
     const sameAs = (a) => {
-      const exact = refreshed.filter((f) => signature(f) === signature(a));
+      const exact = sameField(a);
       if (exact.length) return exact;
       const labels = (f) => (f.options || []).map((o) => norm(o.label));
-      return refreshed.filter((f) => {
-        if (f.type !== a.type || norm(f.question) !== norm(a.question)) return false;
-        const x = labels(f),
-          y = labels(a);
-        return !x.length || !y.length || x.every((l) => y.includes(l)) || y.every((l) => x.includes(l));
-      });
+      return asked(a, (name) =>
+        refreshed.filter((f) => {
+          if (f.type !== a.type || name(f.question) !== name(a.question)) return false;
+          const x = labels(f),
+            y = labels(a);
+          return !x.length || !y.length || x.every((l) => y.includes(l)) || y.every((l) => x.includes(l));
+        }),
+      );
     };
     const refresh = async () => {
       refreshed = (await scanPage(true)).fields;
@@ -5177,7 +5322,7 @@ async function pageAgent(mode, ...agentArgs) {
             ) {
               refreshed = (await scanPage(true)).fields;
               // A dropdown is filled by the text of its answer. Anything else is filled by position, so its options must be the same ones.
-              const found = (x) => (x.type === 'combobox' ? sameAs(x) : refreshed.filter((f) => signature(f) === signature(x)));
+              const found = (x) => (x.type === 'combobox' ? sameAs(x) : sameField(x));
               const matches = found(a);
               // A repeated field (the same name in every work-experience block) is found again by its position among its twins, as long as their number is unchanged.
               const match = a.recoverable
@@ -6036,6 +6181,8 @@ async function modelRequest(messages, config, model, signal, opts = {}) {
               'no reason given by the provider',
           )
             .replaceAll(key, '[redacted]')
+            // NVIDIA names the user's account here; the message goes to cards, the status line and reports.
+            .replace(/not found for account\s+['"]?[\w-]+['"]?/i, 'the provider does not offer this model to your account now')
             .slice(0, 250),
       );
       e.httpStatus = r.status;
@@ -6130,6 +6277,7 @@ async function modelRequest(messages, config, model, signal, opts = {}) {
       const fault = [j.error, j.choices?.[0]?.error].find((x) => x && typeof x === 'object') || {};
       const why = String(fault.message || (typeof j.error === 'string' ? j.error : '') || '')
         .replaceAll(key, '[redacted]')
+        .replace(/not found for account\s+['"]?[\w-]+['"]?/i, 'the provider does not offer this model to your account now')
         .replace(/\s+/g, ' ')
         .trim()
         .slice(0, 200);
@@ -6290,6 +6438,8 @@ async function ai(messages, settings, signal, options = {}) {
     last,
     attempted = new Set(),
     slow = 0,
+    missing = true,
+    notOffered = false,
     neverStarted = '';
   // Free-only: a refusal (HTTP 429) costs a second, so more free models get a turn; only tries that took long are limited to three.
   for (let attempt = 0; attempt < (freeOnly ? 8 : 2) && slow < 3; attempt++) {
@@ -6310,6 +6460,15 @@ async function ai(messages, settings, signal, options = {}) {
           (modelCooldown.get(scope + '|' + id) || 0) <= Date.now(),
       );
     }
+    // The model just asked does not exist for this account, and the other one is resting after a failure: it is asked all the same,
+    // unless it had refused because of too many requests.
+    if (!model && !freeOnly && notOffered)
+      model = candidates.find(
+        (id) =>
+          !attempted.has(id) &&
+          !incompatibleModels.has(config.url.href + '|' + id) &&
+          (modelCooldown.get(scope + '|' + id + '|429') || 0) <= Date.now(),
+      );
     if (!model) break;
     attempted.add(model);
     try {
@@ -6331,14 +6490,20 @@ async function ai(messages, settings, signal, options = {}) {
       logStatus(tryNote(model, e));
       const incompatible = incompatibleError(e);
       // Free-only: a request one free model refuses as invalid or unknown says nothing about the next free model.
-      const modelFault = freeOnly && [400, 404, 410, 422].includes(e.httpStatus);
+      // With a paid model too: "not found" is about this model, so the other saved model gets its turn.
+      const gone = e.httpStatus === 404 || e.httpStatus === 410;
+      if (gone) notOffered = true;
+      else missing = false;
+      const modelFault = gone || (freeOnly && [400, 422].includes(e.httpStatus));
       if (!incompatible && !modelFault && (!e.retryable || /length/.test(e.message))) {
         throw e;
       }
       if (incompatible) {
         incompatibleModels.add(config.url.href + '|' + model);
       }
-      modelCooldown.set(scope + '|' + model, Date.now() + 45000);
+      // Waiting does not bring a model that is not offered: no rest, so the next click says the reason again instead of "cooling down".
+      if (!gone || freeOnly) modelCooldown.set(scope + '|' + model, Date.now() + 45000);
+      if (e.httpStatus === 429) modelCooldown.set(scope + '|' + model + '|429', Date.now() + 45000);
       if (preferredModels.get(scope) === model) preferredModels.delete(scope);
       status(incompatible ? 'Incompatible model skipped; checking alternative…' : 'Provider unavailable; checking alternative model…');
     }
@@ -6385,6 +6550,8 @@ async function ai(messages, settings, signal, options = {}) {
       [...reasons].map(([why, n]) => n + '× ' + why).join('; ');
   }
   failure.providerUnavailable = true;
+  // Every model that was tried does not exist for this account: waiting does not help.
+  failure.missing = errors.length > 0 && missing;
   failure.httpStatus = last?.httpStatus;
   throw failure;
 }
@@ -6777,6 +6944,17 @@ async function submitApplication(force) {
   if (earlier && Date.now() <= earlier.until && t.id === earlier.t.id) {
     const done = await earlier.check();
     if (done) return submitDone(done, earlier.t, earlier.formUrl);
+    // The website already says thank you, with the form still behind its message: a second click could apply twice.
+    const thanks = await earlier.check(true);
+    if (thanks) {
+      watchSubmit(earlier);
+      status(
+        'The website already shows "' +
+          thanks.confirmation +
+          '". Nothing was clicked again.\nClose that message on the website: the application is then recorded. If it was not sent, press the button on the website yourself.',
+      );
+      return;
+    }
     // The form is gone but the website has not confirmed yet (it is still sending, or checking the browser): the watch goes on.
     // Gone: another address or other questions, or the same address without a submit button any more.
     const gone = !fields.length || !(await samePage(t)) || !(await run(t, submitPage, [false], target.frameId).catch(() => null))?.found;
@@ -6808,7 +6986,8 @@ async function submitApplication(force) {
         info.label +
         '" button is disabled. Complete the required fields or the verification (captcha) on the website first. Nothing was clicked.',
     );
-  const open = attentionCards();
+  // A CAPTCHA is solved on the website, so its card stays empty here; the question below reminds of it.
+  const open = attentionCards().filter((x) => !isCaptcha(x.f) || x.card.dataset.problem === '1');
   const names = info.names || [];
   const warn = [
     info.invalid
@@ -6845,7 +7024,9 @@ async function submitApplication(force) {
       (force && warn.length ? 'SUBMIT ANYWAY? The form looks incomplete:\n' + warn.join('\n') + '\n\n' : '') +
         'Submit this application now by clicking "' +
         info.label +
-        '" on the website?\n\nThis cannot be undone. Continue only if you have reviewed the filled form.',
+        '" on the website?\n\n' +
+        (fields.some(isCaptcha) ? 'This form has a CAPTCHA: make sure you solved it on the website.\n\n' : '') +
+        'This cannot be undone. Continue only if you have reviewed the filled form.',
     )
   ) {
     if (force && warn.length) $('submitanyway').hidden = false;
@@ -6853,9 +7034,9 @@ async function submitApplication(force) {
     return;
   }
   const frame = target.frameId;
-  const look = async () => {
+  const look = async (reset = false) => {
     try {
-      return await run(t, submitResult, [], frame);
+      return await run(t, submitResult, [reset], frame);
     } catch {
       try {
         return await run(await tab(), submitResult, []);
@@ -6864,8 +7045,10 @@ async function submitApplication(force) {
       }
     }
   };
-  const before = await look();
-  let r = null;
+  const before = await look(true);
+  let r = null,
+    thanks = '',
+    told = [];
   try {
     r = await run(t, submitPage, [true], target.frameId);
   } catch {}
@@ -6878,9 +7061,11 @@ async function submitApplication(force) {
     // Only what the click itself brought up (a new message, more fields marked) shortens the wait: fields that were already counted before the click say nothing about it.
     for (let n = 0, max = r?.still && (r.invalid > (r.invalidBefore || 0) || r.alert) ? 3 : 14; n < max && !done; n++) {
       const a = await look();
-      const hit = a && !a.left ? fresh(a) : null;
-      if (hit) done = { ...a, confirmation: hit[1] };
+      if (a?.said?.length) told = a.said;
+      const hit = a && fresh(a);
+      if (hit && !a.left) done = { ...a, confirmation: hit[1] };
       else {
+        if (hit) thanks = hit[1];
         if (n === 1 && max > 3) status('Clicked "' + info.label + '". Waiting for the website to confirm…');
         await new Promise((x) => setTimeout(x, 1200));
       }
@@ -6909,11 +7094,12 @@ async function submitApplication(force) {
     t,
     formUrl: target?.url,
     until: Date.now() + SUBMIT_WATCH,
-    check: async () => {
+    // behind: also when the form is still on the page, behind the website's message.
+    check: async (behind = false) => {
       // Only the tab the form was in counts, and only while it is the one in view.
       if ((await tab().catch(() => null))?.id !== t.id) return null;
       const a = await look();
-      const hit = a && !a.left ? fresh(a) : null;
+      const hit = a && (behind || !a.left) ? fresh(a) : null;
       return hit ? { ...a, confirmation: hit[1] } : null;
     },
   });
@@ -6923,23 +7109,29 @@ async function submitApplication(force) {
     ' more minutes: when the website confirms, the application is recorded.' +
     (await noteUnconfirmed(t, target?.url));
   status(
-    (r.still && (r.invalid || r.alert)
+    (thanks && !r.invalid
       ? 'Clicked "' +
         r.label +
-        '", but the website still shows the form' +
-        (r.invalid ? ' with ' + r.invalid + ' field(s) to fix' : '') +
-        (r.alert ? ' ("' + r.alert + '")' : '') +
-        '. Submission not confirmed: fix them on the website and submit again.'
-      : 'Clicked "' + r.label + '". Check the website for the confirmation message.') + watching,
+        '". The website shows "' +
+        thanks +
+        '", and the form is still behind it. Do not submit again: close that message on the website, then the application is recorded.'
+      : r.still && (r.invalid || r.alert)
+        ? 'Clicked "' +
+          r.label +
+          '", but the website still shows the form' +
+          (r.invalid ? ' with ' + r.invalid + ' field(s) to fix' : '') +
+          (r.alert ? ' ("' + r.alert + '")' : '') +
+          '. Submission not confirmed: fix them on the website and submit again.'
+        : 'Clicked "' +
+          r.label +
+          '". Check the website for the confirmation message.' +
+          (told.length ? '\nThe website showed: ' + told.map((x) => '"' + x + '"').join(' · ') : '')) + watching,
   );
 }
 $('submitapp').onclick = guard(() => submitApplication(false));
 $('submitanyway').onclick = guard(() => submitApplication(true));
 // Scans the tab and replaces the cards, keeping drafts for questions that are still there. found.added lists the cards for questions that were not in the panel before.
 async function rescan(t) {
-  const qk = (f) => f.type + '|' + String(f.question).trim().toLowerCase(),
-    had = new Map();
-  fields.forEach((f) => had.set(qk(f), (had.get(qk(f)) || 0) + 1));
   const same = await samePage(t);
   const old = fields,
     drafts = answers,
@@ -6956,12 +7148,13 @@ async function rescan(t) {
   answers = [];
   changes = new Map();
   questionPrompts.clear();
-  const key = (f) => JSON.stringify([f.question.trim().toLowerCase(), f.type, f.options]);
   if (same)
     fields.forEach((f, i) => {
-      const matches = old.map((x, j) => (key(x) === key(f) ? j : -1)).filter((j) => j >= 0);
-      if (matches.length === 1 && fields.filter((x) => key(x) === key(f)).length === 1) {
-        const j = matches[0];
+      const matches = sameQuestion(old, f, true),
+        back = matches.length === 1 ? sameQuestion(fields, matches[0], true) : [];
+      // Both ways: a new "Name" beside "Name *" does not take over the draft of "Name *".
+      if (back.length === 1 && back[0] === f) {
+        const j = old.indexOf(matches[0]);
         answers[i] = drafts[j] || {};
         if (marks.has(j)) changes.set(i, marks.get(j));
         if (prompts.has(old[j].id)) questionPrompts.set(f.id, prompts.get(old[j].id));
@@ -6969,12 +7162,7 @@ async function rescan(t) {
     });
   seedResume(!!(await chrome.storage.local.get('settings')).settings?.autoApprove);
   render();
-  found.added = [];
-  fields.forEach((f, i) => {
-    const n = had.get(qk(f)) || 0;
-    if (n) had.set(qk(f), n - 1);
-    else found.added.push(i);
-  });
+  found.added = newQuestions(fields, old).map((f) => fields.indexOf(f));
   return found;
 }
 $('scan').onclick = guard(async (signal) => {
@@ -7059,20 +7247,7 @@ async function followUp(auto, signal, round = 0) {
     now = (await run(t, scanPage, [true], target.frameId))?.fields;
   } catch {}
   if (!now?.length) return;
-  const qk = (f) => f.type + '|' + String(f.question).trim().toLowerCase(),
-    had = new Map();
-  fields.forEach((f) => had.set(qk(f), (had.get(qk(f)) || 0) + 1));
-  if (
-    !now.some((f) => {
-      const n = had.get(qk(f)) || 0;
-      if (n) {
-        had.set(qk(f), n - 1);
-        return false;
-      }
-      return true;
-    })
-  )
-    return;
+  if (!newQuestions(now, fields).length) return;
   const base = $('status').textContent;
   const added = (await rescan(t)).added;
   if (!added.length) return;
@@ -7554,6 +7729,32 @@ function parseAnswers(reply, ids = []) {
   if (!best.length) throw Error('Invalid batch JSON');
   return best;
 }
+// "10+ years" for a small box that asks for years: the number, when the draft holds exactly one and says nothing that changes it.
+function yearsNumber(f, v) {
+  if (
+    !/\b(?:years|yrs)\b|\byear\(s\)|\bexperience\b.*\by(?:ea)?r\b/i.test(f.question) ||
+    /^(?:do|did|have|are|is|will|can)\b/i.test(f.question)
+  )
+    return '';
+  if (/month|week|\bday|less|fewer|under|below|almost|nearly|up to|at most|\bnot?\b/i.test(v)) return '';
+  const n = v.match(/\d+(?:[.,]\d+)?/g) || [];
+  return n.length === 1 && n[0].length <= f.maxLength && parseFloat(n[0].replace(',', '.')) <= 60 ? n[0] : '';
+}
+// The site's own check that a person is there. It is never sent to the AI and never answered by ApplyPilot.
+// The scan marks the box beside a CAPTCHA picture; otherwise the question tells. A question about working with CAPTCHAs is a question.
+function isCaptcha(f) {
+  if (f.captcha) return true;
+  if (f.type === 'file' || f.type === 'textarea') return false;
+  return (
+    (/captcha|\bnot a robot\b/i.test(f.question) &&
+      !/\b(?:experienced?|familiar|worked|describe|explain|bypass\w*|scrap\w*|have you|did you|do you|how|why|years)\b/i.test(
+        f.question,
+      )) ||
+    /\b(?:type|enter)\b.{0,40}\b(?:characters|letters|digits|code)\b.{0,30}\b(?:image|picture)\b|\b(?:type|enter)\b.{0,20}\bimage text\b/i.test(
+      f.question,
+    )
+  );
+}
 function normalizeAnswer(a, f) {
   if (f.type === 'checkbox-group') {
     let v = a?.value ?? a?.answer;
@@ -7614,6 +7815,8 @@ function normalizeAnswer(a, f) {
         : String(a.note || ''),
     };
   }
+  if (f.maxLength && v.length > f.maxLength && yearsNumber(f, v))
+    return { value: yearsNumber(f, v), note: 'Only the number of years fits this box.' };
   if (f.maxLength && v.length > f.maxLength)
     return {
       note: 'Draft exceeds field limit (' + v.length + ' characters, the box takes ' + f.maxLength + '); shorten before entering.',
@@ -7643,6 +7846,7 @@ async function generate(auto = false, signal, retryOnly = false, autoRetried = f
     (f) =>
       !f.resumeSelector &&
       !f.existing &&
+      !isCaptcha(f) &&
       (f.required || !/^(suffix|former name)\s*$/i.test(f.question.trim())) &&
       (!f.manual || f.type === 'combobox' || groupDraftable(f) || sensitiveOpen(f)),
   );
@@ -7674,6 +7878,11 @@ async function generate(auto = false, signal, retryOnly = false, autoRetried = f
     if (old) {
       if (eligible.includes(f)) changes.set(i, 'unchanged');
       return { ...answers[i], value: old, approved: !!$('approve' + i)?.checked };
+    }
+    if (isCaptcha(f)) {
+      if (f.existing) return {};
+      changes.set(i, 'attention');
+      return { note: 'Solve this CAPTCHA on the website yourself, just before you submit. It is not sent to the AI.' };
     }
     if (letterFor(f)) {
       // No AI call: the letter was already written and confirmed for this job.
@@ -7889,7 +8098,7 @@ async function generate(auto = false, signal, retryOnly = false, autoRetried = f
       if (signal.aborted) return;
       errors.push(e.message);
       if (e.providerUnavailable || [401, 403, 429].includes(e.httpStatus) || /consent|API key/i.test(e.message)) halt = true;
-      if (e.providerUnavailable || e.httpStatus === 429) cooled = true;
+      if ((e.providerUnavailable && !e.missing) || e.httpStatus === 429) cooled = true;
       if (changes.get(item.i) === 'pending' && !answers[item.i]?.userEdited) {
         answers[item.i] = { note: 'Generation failed: ' + e.message };
         changes.set(item.i, 'attention');
@@ -7914,7 +8123,7 @@ async function generate(auto = false, signal, retryOnly = false, autoRetried = f
         }
         errors.push(e.message);
         if (e.providerUnavailable || [401, 403, 429].includes(e.httpStatus) || /consent|API key/i.test(e.message)) halt = true;
-        if (e.providerUnavailable || e.httpStatus === 429) cooled = true;
+        if ((e.providerUnavailable && !e.missing) || e.httpStatus === 429) cooled = true;
         for (const { i } of batch)
           if (changes.get(i) === 'pending' && !answers[i]?.userEdited) {
             answers[i] = { note: 'Generation failed: ' + e.message };
@@ -8129,7 +8338,7 @@ async function fill(verifiedOnly = false, signal) {
   if ($('smartLearning').checked) {
     let learned = 0;
     items.forEach((a, j) => {
-      if (results[j] === 'Filled' && rememberAnswer(memory, fields[a.i], a.value)) learned++;
+      if (results[j] === 'Filled' && !isCaptcha(fields[a.i]) && rememberAnswer(memory, fields[a.i], a.value)) learned++;
     });
     if (learned) await saveMemory();
   }
@@ -8149,10 +8358,9 @@ async function fill(verifiedOnly = false, signal) {
     try {
       now = (await run(t, scanPage, [true], target.frameId))?.fields;
     } catch {}
-    const key = (f) => f.type + '|' + String(f.question).trim().toLowerCase();
     for (const a of kept) {
       const f = fields[a.i],
-        m = (now || []).filter((x) => key(x) === key(f));
+        m = sameQuestion(now || [], f);
       if (m.length !== 1 || !m[0].existing) continue;
       f.existing = true;
       f.existingValue = m[0].existingValue || '';
@@ -8173,10 +8381,9 @@ async function fill(verifiedOnly = false, signal) {
     try {
       now = (await run(t, scanPage, [true], target.frameId))?.fields;
     } catch {}
-    const key = (f) => f.type + '|' + String(f.question).trim().toLowerCase() + '|' + JSON.stringify(f.options);
     for (const a of chosen) {
       const f = fields[a.i],
-        m = (now || []).filter((x) => key(x) === key(f));
+        m = sameQuestion(now || [], f, true);
       if (m.length !== 1 || !m[0].existing) continue;
       f.existing = true;
       f.existingValue = m[0].existingValue || '';
@@ -9179,17 +9386,31 @@ async function reportWords() {
     /name|e-?mail|phone|mobile|address|street|zip|postal|linkedin|github|portfolio|website|url|birth|dob|ssn|social security|passport|national id|tax id/i;
   const secrets = [],
     keys = [];
+  // Where the user lives: the town by itself too ("Location: Porac, Pampanga, Philippines"). A country alone says little and stays.
+  const place = (key, value) => {
+    if (!/\b(?:city|town|municipality|location|province|state|region)\b/i.test(key) || /remote|hybrid|on-?site|anywhere/i.test(value))
+      return;
+    const parts = value.split(/\s*,\s*/);
+    if (parts.length > 1) secrets.push(value, ...parts.slice(0, -1));
+    else if (!/location/i.test(key)) secrets.push(value);
+  };
   for (const line of String(profile.info || '').split(/\n/)) {
     const m = line.match(/^\s*([^:]{1,80}):\s*(.+?)\s*$/);
+    if (m) place(m[1], m[2]);
     if (!m || !personalKey.test(m[1])) continue;
     secrets.push(m[2]);
     if (/name/i.test(m[1])) secrets.push(...m[2].split(/\s+/));
+    if (/e-?mail/i.test(m[1]) && m[2].indexOf('@') > 4) secrets.push(m[2].split('@')[0]);
     if (/phone|mobile/i.test(m[1])) {
       const d = m[2].replace(/\D/g, '');
       secrets.push(d, d.slice(-10), d.slice(-9));
     }
   }
-  for (const [k, v] of Object.entries(memory.facts || {})) if (personalKey.test(k) && typeof v === 'string') secrets.push(v);
+  for (const [k, v] of Object.entries(memory.facts || {})) {
+    if (typeof v !== 'string') continue;
+    place(k, v);
+    if (personalKey.test(k)) secrets.push(v);
+  }
   for (const att of [resumeAttachment, coverAttachment, tailored?.resume, tailored?.cover])
     if (att?.name) secrets.push(att.name, att.name.replace(/\.[a-z0-9]+$/i, ''));
   for (const a of answers) if (typeof a?.value === 'string' && a.value.trim().length >= 25) secrets.push(a.value.trim());
@@ -9285,6 +9506,10 @@ $('finderreport').onclick = guard(async () => {
 // Notes and messages in a report: ApplyPilot's own words, without the answer some of them quote.
 const withoutAnswer = (t) =>
   String(t || '')
+    // Addresses, also one that was cut off in the middle ("sent to jane.doe@"), and the account at the AI provider.
+    .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '[email]')
+    .replace(/[\w.+-]{2,}@(?![\w.-])/g, '[email]')
+    .replace(/\b(account\s+)['"][\w-]{12,}['"]/gi, '$1[redacted]')
     .replace(
       /\b(already has|pre-selected|site filled|site value|Profile says|draft says) ".*?"(?=[.,;]|$| (?:selected for|here \(|when you)\b| here)/gs,
       '$1 "[redacted]"',
