@@ -1092,9 +1092,10 @@ function snapshotForm(secrets = [], picked = []) {
       said = all.replace(/\s*[×✕✖✗⨯]$/, ''),
       answered = !!said && !prompt(said, true) && !marked(c, c);
     for (const n of textsOf(c)) {
-      const x = n.parentElement;
+      const x = n.parentElement,
+        fixed = x?.closest('label,legend,option,[role=option],[role=listbox]');
       if (
-        !x?.closest('label,legend,option,[role=option],[role=listbox]') &&
+        !(fixed && fixed !== c && c.contains(fixed)) &&
         (known.has(plain(n.data).toLowerCase()) || !(prompt(n.data, true) || marked(x, c)))
       )
         n.data = '[redacted]';
@@ -1112,9 +1113,12 @@ function snapshotForm(secrets = [], picked = []) {
   // Which choice was made, the way lists and buttons built from other elements say it: ARIA, data-state, "selected" as a class name.
   const unpick = (o, c, drop) => {
     if (o.closest('[role=tab],[role=tablist]')) return;
-    const choice = o.matches('button,[role=button],label,[role=radio],[role=checkbox],[role=option],[role^=menuitem]');
+    // In the plain menu of a dropdown the chosen row differs by its class ("active") or a tick.
+    const row = !!o.closest('[data-applypilot-rows],.dropdown-menu,[role=menu]'),
+      choice = row || o.matches('button,[role=button],label,[role=radio],[role=checkbox],[role=option],[role^=menuitem]');
     for (const { name, value } of [...c.attributes]) {
       if (/^aria-(?:checked|selected|pressed)$/.test(name)) c.setAttribute(name, 'false');
+      else if (row && name === 'aria-current') c.removeAttribute(name);
       else if (/^data-(?:checked|selected|pressed)$/.test(name) && value !== 'false') c.removeAttribute(name);
       // <sl-radio checked>, <sl-option selected>
       else if (/^(?:checked|selected)$/.test(name) && o.localName.includes('-')) c.removeAttribute(name);
@@ -1125,7 +1129,7 @@ function snapshotForm(secrets = [], picked = []) {
       state = new RegExp('(?:^_?|[A-Za-z0-9][-_]|--)(?:' + picks + ')(?:__?(?=[A-Za-z0-9-]*[A-Z0-9])[A-Za-z0-9-]{4,8}(?:_\\d+)?)?$');
     for (const k of [...c.classList]) if (state.test(k)) c.classList.remove(k);
     // The mark drawn in the chosen one only (a dot, a tick).
-    if (o.matches('[role=radio],[role=checkbox],[role=option],[role=menuitemradio],[role=menuitemcheckbox]'))
+    if (row || o.matches('[role=radio],[role=checkbox],[role=option],[role=menuitemradio],[role=menuitemcheckbox]'))
       for (const k of c.children) if (!k.textContent.trim() && !k.matches('input') && !k.querySelector('input')) drop.push(k);
     // Dates typed part by part.
     if (o.matches('[role=spinbutton]')) {
@@ -1597,10 +1601,135 @@ async function pageAgent(mode, ...agentArgs) {
   const invites = (t, rows = []) => /^(?:please )?(?:select|choose|pick)\b.{0,60}$/i.test(t || '') && !rows.includes(t);
   // A row that cannot be chosen. Whole class names only: "data-[disabled=true]:opacity-50" (Tailwind) says nothing about this row.
   const offRow = (o) =>
+    o.matches(':disabled') ||
     o.getAttribute('aria-disabled') === 'true' ||
     (o.getAttribute('class') || '')
       .split(/\s+/)
       .some((c) => /^(?!.*\b(?:not|non)-)(?:[\w-]*[-_])?(?:is)?disabled(?:__?[\w-]*\d[\w-]*)?$/i.test(c));
+  // What a list says while it has no rows yet.
+  const waiting = (t) =>
+    /^(?:loading|searching|no (?:results?|options?|matches|items|data)(?: (?:found|available))?)[\s.…]*$/i.test(String(t || '').trim());
+  // A link to another page, or something in or around one.
+  const leads = (x) => {
+    const a = x.closest('a[href]') || x.querySelector('a[href]'),
+      to = a?.getAttribute('href').trim();
+    return !!to && (/^#[/!]/.test(to) || (!/^(?:#|javascript:)/i.test(to) && a.href.split('#')[0] !== location.href.split('#')[0]));
+  };
+  // Many sites build a dropdown as a button or link with a plain list behind it, and nothing says that the two belong together or that the
+  // rows are choices (Bootstrap; Comeet: <a aria-haspopup="true">Choose</a> … <ul class="dropdown-menu"><li><a>Yes</a></li> …).
+  // The rows of such a menu: what a person presses in it, one for each line. None if it is something else: links to other pages, or a panel
+  // with boxes of its own.
+  const menuRows = (menu) => {
+    const boxes = [...menu.querySelectorAll('input')].filter((x) => x.type !== 'hidden');
+    if (
+      menu.matches('dialog,[role=dialog],[role=alertdialog],[role=listbox],[role=grid],[role=tree]') ||
+      menu.querySelector('select,textarea,[contenteditable=true],[role=menuitemcheckbox],[role=checkbox],[role=radio],[role=switch]') ||
+      boxes.length > 1 ||
+      boxes.some((x) => !/^(?:search|text)$/.test(x.type))
+    )
+      return [];
+    const PRESS = 'a,button,[role=button]',
+      says = (x) => /[\p{L}\p{N}]/u.test(x.getAttribute('aria-label') || x.textContent),
+      inner = (sel) => [...menu.querySelectorAll(sel)].filter((x) => !x.querySelector(sel) && says(x));
+    let rows = inner('[role=menuitem]');
+    if (!rows.length) {
+      const lines = inner('li'),
+        held = lines.map((x) => [...x.querySelectorAll(PRESS)].filter(says));
+      if (held.some((x) => x.length > 1)) return [];
+      // Beside lines with something to press, a line without it is a heading.
+      rows = held.some((x) => x.length) ? held.flat() : lines;
+    }
+    if (!rows.length) {
+      const items = [...menu.querySelectorAll('[class*=item i],[class*=option i]')].filter(
+        (x) => says(x) && [...x.classList].some((c) => /(?:^|[a-z\d]|[-_])(?:item|option)$/i.test(c)),
+      );
+      rows = items
+        .filter((x) => !items.some((y) => y !== x && y.contains(x)))
+        .map((x) => {
+          const own = x.matches(PRESS) ? [] : [...x.querySelectorAll(PRESS)].filter(says);
+          return own.length === 1 ? own[0] : x;
+        });
+    }
+    // Loose buttons, without those that work on the menu itself.
+    if (!rows.length)
+      rows = inner(PRESS).filter(
+        (x) =>
+          !/^\W*(?:clear(?: (?:all|selection))?|reset|cancel|close|apply|(?:de)?select all)\W*$/i.test(
+            x.getAttribute('aria-label') || x.textContent,
+          ),
+      );
+    if (rows.some(leads)) return [];
+    return rows.filter((x) => {
+      if (waiting(x.textContent)) return false;
+      for (let a = x; a && a !== menu; a = a.parentElement) if (offRow(a) || getComputedStyle(a).display === 'none') return false;
+      return true;
+    });
+  };
+  // The menu of a dropdown that names no popup: the nearest list behind it, or behind a wrapper with nothing else to press in it. It can be
+  // seen exactly while the dropdown says that it is open. A list that is no menu (links to other pages, tick boxes) or that belongs to
+  // another control ends the search. `closed`: a dropdown that does not say whether it is open counts as closed.
+  // `not`: lists that could be seen before it was opened.
+  const MENU = 'ul,ol,menu,[role=menu],[class*=menu i],[class*=dropdown i],[class*=options i],[class*=popover i]';
+  const menuOf = (e, { closed = false, not = null } = {}) => {
+    const OTHER = 'input:not([type=hidden]),select,textarea,button,[role=button],[role=combobox],[aria-haspopup],[contenteditable=true]',
+      NAMED = '[role=listbox],[role=option]',
+      ANY = [NAMED, MENU, OTHER].join(','),
+      said = e.getAttribute('aria-expanded') ?? (closed ? 'false' : null);
+    // One that names its popup makes it when it opens.
+    if (e.matches('input,select,textarea') || e.getAttribute('aria-controls') || e.getAttribute('aria-owns')) return null;
+    const isList = (x) =>
+      x.matches(MENU) &&
+      !not?.has(x) &&
+      !x.matches('[role=alert],[role=status],[role=tooltip]') &&
+      !/error|invalid|feedback|tooltip|help/i.test(x.id + ' ' + (x.getAttribute('class') || '')) &&
+      /[\p{L}\p{N}]/u.test(x.textContent) &&
+      (said === null || onScreen(x) === (said === 'true'));
+    for (let a = e, d = 0; d < 4 && a.parentElement && a !== document.body; a = a.parentElement, d++) {
+      for (let x = a.nextElementSibling; x; x = x.nextElementSibling) {
+        // Most of a page is neither a list nor a control.
+        const hits = x.firstElementChild ? [...x.querySelectorAll(ANY)] : [];
+        if (x.matches(ANY)) hits.unshift(x);
+        if (!hits.length) continue;
+        // A list that says what it is belongs to a dropdown that names it.
+        if (hits.some((y) => y.matches(NAMED))) return null;
+        const list = hits.find(isList);
+        if (hits.some((y) => y.matches(OTHER) && !(list && list !== y && list.contains(y)))) return null;
+        if (list) return menuRows(list).length ? list : null;
+      }
+      if ([...a.parentElement.querySelectorAll(OTHER)].some((x) => x !== e && !e.contains(x) && !x.contains(e))) break;
+    }
+    return null;
+  };
+  // The lists around a dropdown that can be seen before it is opened.
+  const listsShown = (e) => {
+    let up = e;
+    for (let d = 0; d < 4 && up.parentElement; d++) up = up.parentElement;
+    return new Set([...up.querySelectorAll(MENU)].filter(onScreen));
+  };
+  // A menu that adds a file ("Resume": From this computer, Google Drive) asks nothing, and its rows can open a file dialog. At least half of
+  // its rows say where the file comes from. The options of a listbox are answers, and so are "Yes, I will attach it" and "No".
+  const addsFile = (names, rows) => {
+    const says = rows.map((o) => o.getAttribute('aria-label') || o.textContent),
+      count = (sel) => says.filter((t) => sel.test(t)).length,
+      FILE =
+        /(?<!\p{L})(?:cvs?|resumes?|résumés?|curriculum|cover letters?|files?|documents?|attach(?:ments?)?|upload|portfolio|transcripts?|certificates?|photos?|pictures?|images?|videos?)(?!\p{L})/iu,
+      SOURCE =
+        /(?<!\p{L})(?:upload|attach|browse|google drive|dropbox|onedrive|paste|manually|(?:from|this|my|your|local) (?:(?:this|my|your|the|local) )?(?:computer|device|desktop|laptop|phone|pc|mac|drive|camera|library|gallery))(?!\p{L})/iu,
+      PLACE = /(?<!\p{L})(?:computer|device|desktop|drive|camera)(?!\p{L})/iu;
+    return (
+      FILE.test(names) &&
+      !rows.some((o) => o.matches('[role=option],[role=menuitemradio]') || o.closest('[role=listbox]')) &&
+      !!count(SOURCE) &&
+      says.filter((t) => SOURCE.test(t) || PLACE.test(t)).length * 2 >= says.length &&
+      !count(/^\W*(?:yes|no)(?!\p{L})/iu)
+    );
+  };
+  // A button without a type sends the form it stands in: the one that opens a dropdown and the rows of it never do.
+  const neverSubmits = (x) => {
+    const b = x?.closest('button');
+    if (b?.form && b.type === 'submit') b.setAttribute('type', 'button');
+    return x;
+  };
   // The rows of a list that was just opened, read until two readings in a row agree: a list can arrive row by row.
   const steadyRows = async (read, tries = 6) => {
     let rows = [];
@@ -1623,10 +1752,16 @@ async function pageAgent(mode, ...agentArgs) {
   // Closes a dropdown that was opened to read or choose from it, the gentlest way first, and returns its popups that are still on the
   // page (fading out). `trigger` gives the dropdown as it is now: a site can redraw it. `before` holds the popups that were there before
   // it was opened; `rows` says whether its rows can still be seen, for a dropdown that does not say itself when it is open.
-  const closeDropdown = async (trigger, { before = new Set(), control = null, rows = () => false, always = false } = {}) => {
+  // `menu`: gives its plain menu, if it has one.
+  const closeDropdown = async (
+    trigger,
+    { before = new Set(), control = null, rows = () => false, always = false, menu = () => null } = {},
+  ) => {
     const said = () => trigger().getAttribute('aria-expanded');
     const mine = () =>
-      [...new Set([...popupsOf(trigger()), ...popupsShown()])].filter((p) => !before.has(p) && onScreen(p) && !p.contains(trigger()));
+      [...new Set([...popupsOf(trigger()), ...popupsShown(), menu()])].filter(
+        (p) => p && !before.has(p) && onScreen(p) && !p.contains(trigger()),
+      );
     const outer = () => mine().filter((p, i, all) => !all.some((q) => q !== p && q.contains(p)));
     let told = said() === 'true';
     const open = () => {
@@ -1684,6 +1819,13 @@ async function pageAgent(mode, ...agentArgs) {
     // crypto.randomUUID exists on https pages only.
     const token = crypto.randomUUID?.() || 'scan' + Date.now().toString(36) + Math.random().toString(36).slice(2);
     const out = [];
+    // What the page shows now: for moreToCome(), a control or label that is not in here is new.
+    const CONTROLS =
+      'input:not([type=hidden]),select,textarea,button,label,legend,[role=combobox],[role=radio],[role=checkbox],[role=button],[contenteditable=true]';
+    globalThis.__applypilotShown = {
+      sel: CONTROLS,
+      seen: new WeakSet([...document.querySelectorAll(CONTROLS)].filter((x) => x.getClientRects().length)),
+    };
     // A dropdown's popup can stay on the page for a moment after it was closed: its search box and rows are not part of the form.
     await untilGone(() =>
       [...document.querySelectorAll('[aria-haspopup][aria-expanded=false],[role=combobox][aria-expanded=false]')].flatMap((t) =>
@@ -2070,20 +2212,46 @@ async function pageAgent(mode, ...agentArgs) {
       }
       return '';
     };
-    // The name of a web component as its label on the page has it, with the required mark: label="City" and "City *" above it.
+    // A name from the markup as the label on the page has it, with the required mark: label="City" and "City *" above it.
+    const flat = (t) =>
+        String(t || '')
+          .replace(/\s+/g, ' ')
+          .trim(),
+      bareName = (t) => flat(t).replace(/^\*\s*|[\s*:]+$/g, '');
+    // "Choose answer for Are you legally authorized to work in the US?" (a name for screen readers) asks what "Are you legally authorized to
+    // work in the US? *" on the page asks: in front of it stand only words that say what to do.
+    const sameQuestion = (name, seen) => {
+      const [n, t] = [name, seen].map((x) => bareName(x).toLowerCase());
+      return (
+        !!t &&
+        n.endsWith(t) &&
+        /^(?:(?:please )?(?:choose|select|pick|enter|give|provide|set|answer)(?: (?:an?|the|your|one|answers?|options?|values?|choices?|items?|responses?|for|to|of|from|in|on|question|field|list|dropdown|menu))*[\s:–—-]*)?$/.test(
+          n.slice(0, -t.length),
+        )
+      );
+    };
+    // Its words as the markup writes them (a page can show them in capitals), its mark as the page shows it.
+    const askedAs = (name, seen) => {
+      const own = bareName(name),
+        t = bareName(seen).length,
+        shown = flat(seen);
+      return own.toLowerCase().length !== own.length
+        ? shown
+        : (/^\*/.test(shown) ? '* ' : '') + own.slice(-t) + (/\*[\s:]*$/.test(shown) ? ' *' : '');
+    };
     const asShown = (c, name) => {
-      const flat = (t) =>
-          String(t || '')
-            .replace(/\s+/g, ' ')
-            .trim(),
-        bare = (t) =>
-          flat(t)
-            .replace(/^\*\s*|\s*\*$/g, '')
-            .toLowerCase();
       for (let a = c, d = 0; a && d < 6 && a !== document.body && a.tagName !== 'FORM'; a = a.parentElement, d++) {
         const same = new Set(
           [...a.querySelectorAll('label,legend,[class*=label i]')]
-            .filter((l) => l.getClientRects().length && bare(l.innerText) === bare(name))
+            .filter(
+              (l) =>
+                l.getClientRects().length &&
+                sameQuestion(name, l.innerText) &&
+                (bareName(l.innerText).toLowerCase() === bareName(name).toLowerCase() ||
+                  !l.control ||
+                  l.control === c ||
+                  c.contains(l.control)),
+            )
             .map((l) => flat(l.innerText)),
         );
         // "Company *" and "Company" side by side: which of them it is cannot be told.
@@ -3223,6 +3391,15 @@ async function pageAgent(mode, ...agentArgs) {
         ...document.querySelectorAll(
           '[role=combobox],[aria-haspopup]:not([aria-haspopup=false]),[data-applypilot-dropdown],[role=listbox],[role=menu]',
         ),
+        ...[...document.querySelectorAll('[aria-expanded=true]:not([role=combobox])')]
+          .filter(
+            (x) =>
+              x.matches(
+                '[aria-haspopup]:not([aria-haspopup=false]),[data-toggle=dropdown],[data-bs-toggle=dropdown],[class*=dropdown-toggle],[data-applypilot-dropdown]',
+              ) || /^(?:select|choose)\b/i.test(buttonLabel(x)),
+          )
+          .map((x) => menuOf(x))
+          .filter(Boolean),
       ].map((x) => {
         let a = x;
         while (a.parentElement && /^(?:yes|no)?$/i.test(buttonLabel(a.parentElement))) a = a.parentElement;
@@ -3353,7 +3530,7 @@ async function pageAgent(mode, ...agentArgs) {
         !placeholder(o.text) &&
         !(o.index === 0 && !o.value.trim() && /^(?:(?:please )?(?:select|choose|pick)\b|[-–—]{2,})/i.test(o.text.trim()));
       const selector =
-        '[role=combobox],[aria-haspopup=listbox],[aria-haspopup=true][aria-expanded],button[aria-expanded],[role=button][aria-expanded],[data-ui*=select i],[data-testid*=select-trigger i],[class*=select__control],[class*=SelectTrigger]';
+        '[role=combobox],[aria-haspopup=listbox],[aria-haspopup=true],[aria-haspopup=menu],button[aria-expanded],[role=button][aria-expanded],[data-toggle=dropdown],[data-bs-toggle=dropdown],[data-ui*=select i],[data-testid*=select-trigger i],[class*=select__control],[class*=SelectTrigger]';
       const words = (x) => clean(x.innerText || x.textContent);
       // Text that can be a question: it has words, and is more than a prompt ("Select an option") or a bare "Required".
       const asks = (t) =>
@@ -3447,9 +3624,42 @@ async function pageAgent(mode, ...agentArgs) {
           // "select-none" is a style (Tailwind), "SelectTrigger" is a dropdown.
           [...e.classList].some((c) => /(?:^|[-_])(?:select|combobox)(?!-(?:none|all|text|auto)$)/i.test(c))) &&
         !/\b(?:cv|resume|résumé)\b/i.test(shown);
-      const rowsOf = (roots) => [...new Set(roots.flatMap((r) => [...r.querySelectorAll('[role=option],[role=menuitemradio]')]))];
-      const rowText = (o) => clean(o.getAttribute('aria-label') || o.innerText || o.textContent);
-      const waiting = (t) => /^(?:loading|searching|no (?:results?|options?|matches|items|data)(?: (?:found|available))?)[\s.…]*$/i.test(t);
+      const rowsOf = (roots) => {
+        const rows = [...new Set(roots.flatMap((r) => [...r.querySelectorAll('[role=option],[role=menuitemradio]')]))];
+        return rows.length ? rows : [...new Set(roots.flatMap(menuRows))];
+      };
+      // A button that opens a menu and shows a prompt ("Choose"): its rows may be there only when it is open.
+      const menuDropdown = (e, shown) =>
+        e.matches('[aria-haspopup=true],[aria-haspopup=menu],[data-toggle=dropdown],[data-bs-toggle=dropdown],[class*=dropdown-toggle]') &&
+        !!shown &&
+        placeholder(shown) &&
+        !leads(e) &&
+        !/\b(?:cv|resume|résumé)\b/i.test(shown);
+      // The lines of a row. The innerText of a row that is not shown has no line breaks: "Immediately" and the explanation under it would be
+      // one word there.
+      const rowLines = (o) => {
+        const said = o.getAttribute('aria-label');
+        if (said) return [clean(said)];
+        if (o.getClientRects().length) return (o.innerText || o.textContent).split('\n').map(clean).filter(Boolean);
+        const lines = [],
+          walk = document.createTreeWalker(o, NodeFilter.SHOW_TEXT);
+        let last = null;
+        for (let n; (n = walk.nextNode());) {
+          let block = n.parentElement,
+            gone = false;
+          for (; block !== o; block = block.parentElement) {
+            const how = getComputedStyle(block).display;
+            if (how === 'none') gone = true;
+            if (!/^(?:inline|contents)/.test(how)) break;
+          }
+          if (gone || (block !== last && !clean(n.data))) continue;
+          if (block === last) lines[lines.length - 1] += n.data;
+          else lines.push(n.data);
+          last = block;
+        }
+        return lines.map(clean).filter(Boolean);
+      };
+      const rowText = (o) => clean(rowLines(o).join(' '));
       let lazyOpens = 0;
       const lazyStart = Date.now();
       const triggers = [...document.querySelectorAll(selector)];
@@ -3462,34 +3672,73 @@ async function pageAgent(mode, ...agentArgs) {
           e.closest('[role=option],[role=listbox],[role=menu]') ||
           e.matches('input,select,textarea') ||
           e.querySelector('select,input:not([type=hidden]),textarea') ||
-          phoneCountry(e) ||
           siteLanguage(e) ||
           (sourceOf(e) && !ariaWidget(enhanced.get(sourceOf(e))))
         )
           continue;
         const shown = noArrow(clean(e.getAttribute('aria-valuetext') || e.innerText || e.textContent)).replace(/^(.+?)(?: \1)+$/, '$1');
-        const roots = popupsOf(e);
-        const optionEls = [...new Set([...rowsOf(roots), ...e.querySelectorAll('[role=option]')])];
-        const options = optionEls
-          .filter((o) => !offRow(o))
-          .map(rowText)
-          .filter((v) => !placeholder(v));
+        const roots = popupsOf(e),
+          // The plain menu it names, or the one behind it. A button that only names a part of the page opens a section. One that promises a
+          // listbox is opened to see it: a plain list near it can be something else.
+          named =
+            roots.length === 1 &&
+            (roots[0].matches(MENU) ||
+              e.matches('[aria-haspopup=true],[aria-haspopup=menu],[data-toggle=dropdown],[data-bs-toggle=dropdown]')),
+          menu = e.matches('[role=combobox],[aria-haspopup=listbox],[aria-haspopup=dialog]')
+            ? null
+            : roots.length
+              ? named && menuRows(roots[0]).length
+                ? roots[0]
+                : null
+              : menuOf(e, { closed: true }),
+          inForm = !!e.closest('form') || !e.closest('header,nav,footer,[role=banner],[role=navigation],[role=contentinfo],[role=menubar]');
+        const optionEls = [...new Set([...rowsOf(menu ? [menu] : roots), ...e.querySelectorAll('[role=option]')])];
+        const firsts = new Map(),
+          textsFrom = (rows) =>
+            rows
+              .filter((o) => !offRow(o))
+              .map((o) => {
+                const lines = rowLines(o),
+                  t = clean(lines.join(' '));
+                firsts.set(t, lines[0] || t);
+                return t;
+              })
+              .filter((v) => !placeholder(v));
+        const options = textsFrom(optionEls);
+        // The row a closed dropdown shows: it can leave out the explanation under the name, or write it in capitals.
+        const rowShown = (t) => {
+          const as = (x) => x.toLowerCase() === t.toLowerCase(),
+            named = options.filter((x) => as(firsts.get(x) || x));
+          return options.find(as) ?? (named.length === 1 ? named[0] : undefined);
+        };
         // Listed as a dropdown before: it still is one when its button shows the answer instead of a prompt.
         const listed = e.hasAttribute('data-applypilot-dropdown'),
           // Opening it is safe: it says it is a dropdown, now or when it was listed.
           opens =
             e.getAttribute('data-applypilot-dropdown') === 'opens' ||
             e.matches('[role=combobox],[aria-haspopup=listbox]') ||
-            dialogDropdown(e, shown);
+            dialogDropdown(e, shown) ||
+            menuDropdown(e, shown);
         const semantic =
           listed ||
           e.matches('[role=combobox],[aria-haspopup=listbox]') ||
+          // A plain menu behind it, and it shows one of its rows ("Yes") or asks for one ("Select your country"): "Share" and "Actions" do not.
+          // The menus of a text editor ("Paragraph") do, but they work on its text.
+          (!!menu &&
+            inForm &&
+            !e.closest('[role=toolbar],[class*=toolbar i]') &&
+            options.length > 1 &&
+            !addsFile(shown, optionEls) &&
+            (!!rowShown(shown) || invites(shown, options))) ||
           roots.some((r) => r.matches('[role=listbox]') || r.querySelector('[role=option],[role=menuitemradio]')) ||
-          (placeholder(shown) && !!shown) ||
+          // One that does not say whether it is open: not in the page header, and no link to another page ("Select your location").
+          (placeholder(shown) && !!shown && (e.hasAttribute('aria-expanded') || (inForm && !leads(e)))) ||
           e.matches(
             '[data-ui*=select i],[data-testid*=select-trigger i],[data-testid*=combobox i],[data-qa*=combobox i],[class*=select__control],[class*=SelectTrigger]',
           );
         if (!semantic || (!listed && /resume|import|upload/i.test(shown))) continue;
+        // Asked last: it searches the page around the button, and a page can have hundreds of them.
+        if (phoneCountry(e)) continue;
         let q = clean(
           (e.getAttribute('aria-labelledby') || '')
             .split(/\s+/)
@@ -3500,16 +3749,20 @@ async function pageAgent(mode, ...agentArgs) {
         );
         if (!q) q = clean(e.getAttribute('aria-label'));
         if (q && shown && q !== shown && q.endsWith(' ' + shown)) q = clean(q.slice(0, -shown.length));
-        if (!q || placeholder(q) || q === shown) {
-          q = componentLabel(e);
-          for (let a = e, depth = 0; !q && a && depth < 5; a = a.parentElement, depth++) {
+        const near = () => {
+          for (let a = e, depth = 0; a && depth < 5; a = a.parentElement, depth++) {
             const candidate = textAbove(a) || labelNear(a, e, shown);
-            if (candidate && candidate !== shown && candidate.length <= 500) {
-              q = candidate;
-              break;
-            }
+            if (candidate && candidate !== shown && candidate.length <= 500) return candidate;
             if (a.parentElement?.querySelectorAll('input:not([type=hidden]),select,textarea').length > 1) break;
           }
+          return '';
+        };
+        if (!q || placeholder(q) || q === shown) q = componentLabel(e) || near();
+        else {
+          // A name for screen readers: the page can show the same question with its required mark.
+          const shownAs = asShown(e, q),
+            seen = shownAs !== q ? shownAs : near();
+          if (seen && sameQuestion(q, seen)) q = askedAs(q, seen);
         }
         const old = out.find((f) => e.getAttribute('data-applypilot') === f.id + '-0');
         // No name found here, but the main pass already found the question for this same dropdown: keep it, so its options are still read.
@@ -3523,12 +3776,21 @@ async function pageAgent(mode, ...agentArgs) {
         )
           continue;
         if (old && old.type !== 'combobox') continue;
+        // The menu of an upload: the file field with this name is listed already. Without one it is listed as before, with no options.
+        let held = optionEls;
+        const upload = () => addsFile(q + ' ' + shown, held);
+        if (upload()) {
+          const mine = bareName(q).toLowerCase(),
+            same = (t) => !!t && (t.includes(mine) || mine.includes(t));
+          if (out.some((f) => f.type === 'file' && same(bareName(f.question).toLowerCase()))) continue;
+          options.length = 0;
+        }
         // Some sites build the option list only when the dropdown is first opened: open it once to read the options, then close it again. Never selects.
         if (
           !quick &&
           !options.length &&
           opens &&
-          e.getAttribute('aria-expanded') === 'false' &&
+          (e.getAttribute('aria-expanded') ?? (e.matches('[aria-haspopup=true],[aria-haspopup=menu]') ? 'false' : null)) === 'false' &&
           lazyOpens < 40 &&
           Date.now() - lazyStart < 6000
         ) {
@@ -3545,13 +3807,18 @@ async function pageAgent(mode, ...agentArgs) {
             return e;
           };
           const previous = document.activeElement,
-            before = new Set([...popupsShown(), ...roots.filter(onScreen)]);
+            before = new Set([...popupsShown(), ...roots.filter(onScreen)]),
+            not = listsShown(e),
+            silent = !e.hasAttribute('aria-expanded');
+          let behind = null;
           const read = () => {
             const own = popupsOf(trigger());
-            return rowsOf(own.length ? own : popupsShown().filter((p) => !before.has(p))).filter((o) => !waiting(rowText(o)));
+            let rows = rowsOf(own.length ? own : popupsShown().filter((p) => !before.has(p)));
+            if (!rows.length && !own.length && (behind = menuOf(trigger(), { not }))) rows = menuRows(behind);
+            return rows.filter((o) => !waiting(rowText(o)));
           };
           const fading = opened.some(drawn);
-          press(e);
+          press(neverSubmits(e));
           let rows = await steadyRows(read);
           // The popup of the dropdown before this one closed it again when it went.
           if (!rows.length && fading && trigger().getAttribute('aria-expanded') === 'false') {
@@ -3559,14 +3826,17 @@ async function pageAgent(mode, ...agentArgs) {
             press(e);
             rows = await steadyRows(read);
           }
-          if (rows.length <= 600 && !partOfList(rows))
-            options.push(
-              ...rows
-                .filter((o) => !offRow(o))
-                .map(rowText)
-                .filter((v) => !placeholder(v)),
-            );
-          opened.push(...(await closeDropdown(trigger, { before })));
+          if (rows.length <= 600 && !partOfList(rows)) options.push(...textsFrom((held = rows)));
+          behind?.setAttribute('data-applypilot-rows', '');
+          opened.push(
+            ...(await closeDropdown(trigger, {
+              before,
+              always: silent,
+              rows: () => read().length > 0,
+              menu: () => menuOf(trigger(), { not }),
+            })),
+          );
+          if (upload()) options.length = 0;
           trigger();
           if (previous && previous !== e && previous.isConnected && previous !== document.body) previous.focus({ preventScroll: true });
           else if (document.activeElement === e) e.blur();
@@ -3575,6 +3845,8 @@ async function pageAgent(mode, ...agentArgs) {
         const id = old?.id || token + '-' + out.length;
         e.setAttribute('data-applypilot', id + '-0');
         e.setAttribute('data-applypilot-dropdown', opens ? 'opens' : '');
+        // For the page copy of a problem report: the class of a row can tell which one was chosen.
+        menu?.setAttribute('data-applypilot-rows', '');
         // aria-selected also marks a row that is only highlighted (cmdk): while the button still shows its prompt, nothing is chosen.
         const selected = optionEls.find(
           (o) =>
@@ -3584,7 +3856,8 @@ async function pageAgent(mode, ...agentArgs) {
               !(shown && placeholder(shown)) &&
               !invites(shown, options)),
         );
-        const value = clean(selected?.getAttribute('aria-label') || selected?.innerText || selected?.textContent || shown);
+        const said = selected ? rowText(selected) : shown,
+          value = rowShown(said) ?? said;
         // A trigger the site itself marks as showing its placeholder (data-placeholder), with no option selected, holds no value.
         const unset =
           placeholder(value) ||
@@ -3603,7 +3876,12 @@ async function pageAgent(mode, ...agentArgs) {
               for (let a = e.parentElement, d = 0; a && d < 5; a = a.parentElement, d++) {
                 const ss = a.querySelectorAll('select');
                 if (ss.length > 1 || a.querySelectorAll('[aria-haspopup=listbox],[role=combobox]').length > 1) return false;
-                if (ss.length === 1) return ss[0].required || ss[0].getAttribute('aria-required') === 'true';
+                // One that can be seen and is listed itself is another question.
+                if (ss.length === 1)
+                  return (
+                    !(onScreen(ss[0]) && out.some((f) => ss[0].getAttribute('data-applypilot') === f.id + '-0')) &&
+                    (ss[0].required || ss[0].getAttribute('aria-required') === 'true')
+                  );
               }
               return false;
             })(),
@@ -4083,6 +4361,39 @@ async function pageAgent(mode, ...agentArgs) {
     if (location.href !== url) throw Error('Page changed; rescan');
     globalThis.__applypilotStop = false;
     const results = [];
+    // For moreToCome() and tickSent(): when the last answer was given and the last choice was made, and the replies the site has got from
+    // its server since the fill began (`sent`: when the newest request that has its reply was made). An upload takes its own time: it does not
+    // count as the slowest reply, nor does anything else sent before it was done (`file`).
+    globalThis.__applypilotNet?.observer?.disconnect();
+    const net = (globalThis.__applypilotNet = { answered: performance.now(), chosen: 0, replied: 0, slowest: 0, sent: 0, file: 0 }),
+      began = net.answered;
+    if (typeof PerformanceObserver === 'function')
+      try {
+        net.observer = new PerformanceObserver((list) => {
+          for (const x of list.getEntries())
+            if (/^(?:fetch|xmlhttprequest)$/.test(x.initiatorType) && x.startTime >= began) {
+              net.replied = Math.max(net.replied, x.responseEnd);
+              if (x.startTime > net.file) net.slowest = Math.max(net.slowest, x.duration);
+              net.sent = Math.max(net.sent, x.startTime);
+            }
+        });
+        net.observer.observe({ type: 'resource' });
+      } catch {}
+    // Several boxes of one question. A site can send its server all ticked boxes with every tick, and two such requests on their way at once
+    // can overtake each other: then the server keeps the older one, and the application lacks a box that the page shows as ticked (Ashby).
+    // So the next tick waits for the reply to the last one, made at `t`: 1.2 s while nobody knows whether this site sends anything, longer
+    // once it did. `missed`: the first tick that got no reply in time. Until one comes after all, a moment between two ticks is enough.
+    let missed = net.observer ? 0 : Infinity;
+    const tickSent = async (t) => {
+      const most = () => {
+        if (missed && net.sent >= missed) missed = 0;
+        return missed ? 100 : net.sent ? Math.min(4000, net.slowest * 2 + 600) : 1200;
+      };
+      while (net.sent < t && performance.now() - t < most() && !globalThis.__applypilotStop) await pause(20);
+      // The page works the reply in.
+      if (net.sent >= t) await pause(30);
+      else missed ||= t;
+    };
     const phoneCountry = (e) => {
       if (!e || e.matches('input:not([role=combobox]),textarea') || e.labels?.length) return false;
       const dialOnly = /^[\s(]*\+\s?\d{1,4}[\s)]*$/.test(e.textContent || '');
@@ -4988,18 +5299,35 @@ async function pageAgent(mode, ...agentArgs) {
         return opts.every((o, i) => o.isConnected && o.selected === wanted.includes(String(i))) ? 'Filled' : 'List selection not verified';
       }
       if (!Array.isArray(wanted) || wanted.some((v) => !/^\d+$/.test(v) || !els[Number(v)])) return 'Invalid checkbox choices';
-      const ordered = els
+      let ordered = els
         .slice()
         .sort(
           (x, y) => Number(x.getAttribute('data-applypilot').split('-').pop()) - Number(y.getAttribute('data-applypilot').split('-').pop()),
         );
       const checked = (x) => x.checked === true || x.getAttribute('aria-checked') === 'true';
+      // The reply of its server can make the site draw the boxes anew.
+      const drawnAnew = async () => {
+        if (ordered.every((x) => x.isConnected)) return;
+        await refresh();
+        const now = locate(a.id);
+        if (now.length === ordered.length) ordered = now;
+      };
       if (ordered.some((x) => x.disabled || x.getAttribute('aria-disabled') === 'true')) return 'Disabled checkbox';
+      let ticked = 0;
       for (let i = 0; i < ordered.length; i++) {
-        const x = ordered[i];
-        if (checked(x) !== wanted.includes(String(i))) x.click();
+        const right = () => checked(ordered[i]) === wanted.includes(String(i));
+        if (right()) continue;
+        if (ticked) {
+          await tickSent(ticked);
+          if (globalThis.__applypilotStop) return 'Stopped before all boxes were ticked';
+          await drawnAnew();
+          if (right()) continue;
+        }
+        ticked = performance.now();
+        ordered[i].click();
       }
-      await new Promise((r) => setTimeout(r, 150));
+      await wait(150);
+      await drawnAnew();
       return ordered.every((x, i) => x.isConnected && checked(x) === wanted.includes(String(i))) ? 'Filled' : 'Checkbox state not verified';
     }
     // A single checkbox.
@@ -5065,7 +5393,12 @@ async function pageAgent(mode, ...agentArgs) {
       if (!a.overwrite && (a.hadChoice || !(placeholder(current) || (e.readOnly && invites(current))))) return 'Skipped existing value';
       const wait = pause;
       // Lists of other dropdowns that are on the page before this one is opened, with their rows.
-      const others = new Map();
+      const others = new Map(),
+        lists = e.matches('[aria-haspopup=true],[aria-haspopup=menu]') ? '[role=listbox],[role=menu]' : '[role=listbox]';
+      // The plain menu behind it, found while it is closed: some sites do not say when it is open.
+      let behind = null;
+      const not = e.getAttribute('aria-expanded') === 'true' ? null : listsShown(e);
+      const plainMenu = () => (behind?.isConnected ? behind : (behind = popupsOf(e).length ? null : menuOf(e, { not })));
       const options = () => {
         const wrap = e.closest('[role=combobox]');
         const roots = [...new Set([...popupsOf(e), ...(wrap && wrap !== e ? popupsOf(wrap) : [])])];
@@ -5074,15 +5407,17 @@ async function pageAgent(mode, ...agentArgs) {
           ? roots
           : local.length
             ? local
-            : Array.from(document.querySelectorAll('[role=listbox]')).filter(
+            : Array.from(document.querySelectorAll(lists)).filter(
                 (l) => others.get(l) !== l.textContent && (onScreen(l) || [...l.querySelectorAll('[role=option]')].some(onScreen)),
               );
-        const l = [
-          ...new Set(
-            scope.flatMap((r) => Array.from(r.querySelectorAll(roots.length ? '[role=option],[role=menuitemradio]' : '[role=option]'))),
-          ),
-        ].filter((o) => o.getClientRects().length);
-        return [...new Set(moreRows(e, scope, l))].filter((o) => o.getClientRects().length && !offRow(o));
+        const l = [...new Set(scope.flatMap((r) => Array.from(r.querySelectorAll('[role=option],[role=menuitemradio]'))))].filter(
+          (o) => o.getClientRects().length,
+        );
+        const usable = (rows) => [...new Set(rows)].filter((o) => o.getClientRects().length && !offRow(o));
+        const rows = moreRows(e, scope, l),
+          found = usable(rows.length ? rows : scope.flatMap(menuRows)),
+          menu = found.length ? null : plainMenu();
+        return menu ? usable(menuRows(menu)) : found;
       };
       const optText = (o) =>
         o.querySelector('[data-role=option-label]')?.textContent || o.getAttribute('aria-label') || o.innerText || o.textContent;
@@ -5103,8 +5438,9 @@ async function pageAgent(mode, ...agentArgs) {
       // The search box of the popup (Typeform, cmdk): one that says it searches, or the popup's only box, when it is empty. Any other box
       // there ("Other, please specify", the street of an address) is a field of the site.
       const searchBox = () => {
-        const named = popupsOf(e);
-        const boxes = (named.length ? named : popupsShown().filter((p) => !before.has(p)))
+        const named = popupsOf(e),
+          menu = named.length ? null : plainMenu();
+        const boxes = (named.length ? named : menu && onScreen(menu) ? [menu] : popupsShown().filter((p) => !before.has(p)))
           .flatMap((r) => [...r.querySelectorAll('input[type=text],input[type=search],input:not([type])')])
           .filter((x) => !x.disabled && !x.readOnly && x.getClientRects().length);
         const names = (x) => [x.placeholder, x.getAttribute('aria-label'), x.name, x.id].join(' ');
@@ -5121,10 +5457,12 @@ async function pageAgent(mode, ...agentArgs) {
       // A list that is on the page while this dropdown says it is closed is another one's: it is fading out, or was left open.
       if (e.getAttribute('aria-expanded') === 'false') {
         for (let i = 0; i < 10 && options().some(onScreen); i++) await wait(50);
-        for (const l of document.querySelectorAll('[role=listbox]')) if (onScreen(l)) others.set(l, l.textContent);
+        for (const l of document.querySelectorAll(lists)) if (onScreen(l)) others.set(l, l.textContent);
       }
       const before = new Set([...popupsShown(), ...popupsOf(e).filter(onScreen)]),
         wasOpen = e.getAttribute('aria-expanded') === 'true';
+      plainMenu();
+      neverSubmits(e);
       e.focus();
       let match = null;
       for (const open of openers) {
@@ -5147,7 +5485,8 @@ async function pageAgent(mode, ...agentArgs) {
           if (i % 10 === 9 && e.hasAttribute('aria-expanded') && e.getAttribute('aria-expanded') !== 'true') press(e);
         }
       }
-      for (let i = 0; i < 5 && !match; i++) {
+      const upload = addsFile(a.question + ' ' + textOf(e), options());
+      for (let i = 0; i < 5 && !match && !upload; i++) {
         const list = options();
         if (list.length) match = choose(list);
         if (!match) await wait(100);
@@ -5156,7 +5495,7 @@ async function pageAgent(mode, ...agentArgs) {
         .split(',')
         .map((x) => x.trim())
         .filter(Boolean);
-      if (!match && commaParts.length > 1) {
+      if (!match && !upload && commaParts.length > 1) {
         const list = options();
         for (const part of [...commaParts].reverse()) {
           const m = list.filter((o) => loose(optText(o)) === loose(part));
@@ -5168,7 +5507,7 @@ async function pageAgent(mode, ...agentArgs) {
       }
       // A dropdown whose popup has its own search box (Typeform, cmdk/Radix "Type or select an option"): type the answer there.
       let searched = false;
-      if (!match && !typeable && !globalThis.__applypilotStop) {
+      if (!match && !upload && !typeable && !globalThis.__applypilotStop) {
         const search = searchBox();
         if (search) {
           searched = true;
@@ -5232,11 +5571,19 @@ async function pageAgent(mode, ...agentArgs) {
       }
       if (!match && !e.isConnected)
         return 'The site removed this field while filling (it usually depends on another answer). Nothing to do unless it comes back';
-      const close = (always) => closeDropdown(() => e, { before, control: ctl, rows: () => options().length > 0, always });
+      const close = (always) =>
+        closeDropdown(() => e, {
+          before,
+          control: ctl,
+          rows: () => options().length > 0,
+          always,
+          menu: () => (behind?.isConnected ? behind : null),
+        });
       if (!match) {
         const left = await close(true);
         e.blur();
         await untilGone(() => left);
+        if (upload) return 'This menu adds a file; choose it on the website';
         if (loaded || typeable) return 'No unique matching dropdown option; select manually';
         return searched
           ? 'The search in this dropdown found no match; choose an option on the site'
@@ -5245,7 +5592,7 @@ async function pageAgent(mode, ...agentArgs) {
       const picked = norm(optText(match)),
         was = textOf(e),
         wasMarked = match.getAttribute('aria-selected') === 'true';
-      press(match);
+      press(neverSubmits(match));
       await wait(200);
       if (match.getAttribute('role') === 'menuitemradio' && e.isConnected && e.getAttribute('aria-expanded') === 'true') {
         await close(false);
@@ -5524,6 +5871,7 @@ async function pageAgent(mode, ...agentArgs) {
         results.push('Stopped before this field');
         continue;
       }
+      if (a.type === 'file') net.file = Infinity;
       results.push(
         await (async () => {
           try {
@@ -5581,6 +5929,9 @@ async function pageAgent(mode, ...agentArgs) {
           }
         })(),
       );
+      net.answered = performance.now();
+      if (a.type === 'file') net.file = net.answered;
+      if (!/^(?:file|text|textarea|contenteditable|email|tel|url|number|date|month|week|time)$/.test(a.type)) net.chosen = net.answered;
     }
     return results;
   }
@@ -7236,8 +7587,14 @@ async function submitApplication(force) {
         info.label +
         '" button is disabled. Complete the required fields or the verification (captcha) on the website first. Nothing was clicked.',
     );
+  // The website can ask something the list does not have: a choice made on the website itself brought it up, or it came after the panel had
+  // looked for it. It is added to the list, where it can be answered, and this is said once.
+  let late = [];
+  if (!force && (await askedSince(t)).length)
+    late = (await rescan(t, true)).added.filter((i) => !fields[i].existing && !isCaptcha(fields[i]));
   // A CAPTCHA is solved on the website, so its card stays empty here; the question below reminds of it.
-  const open = attentionCards().filter((x) => !isCaptcha(x.f) || x.card.dataset.problem === '1');
+  // The questions that were just added have a line of their own.
+  const open = attentionCards().filter((x) => !late.includes(x.i) && (!isCaptcha(x.f) || x.card.dataset.problem === '1'));
   const names = info.names || [];
   const warn = [
     info.invalid
@@ -7259,10 +7616,23 @@ async function submitApplication(force) {
           .join('; ') +
         (open.length > 5 ? '; …' : '')
       : '',
+    late.length
+      ? 'The website added ' +
+        (late.length === 1 ? 'a question' : late.length + ' questions') +
+        ' after the last scan. ' +
+        (late.length === 1 ? 'It is' : 'They are') +
+        ' in the list now; answer there or click Generate answers, then approve and fill: ' +
+        late
+          .slice(0, 5)
+          .map((i) => fields[i].question.slice(0, 60))
+          .join('; ') +
+        (late.length > 5 ? '; …' : '')
+      : '',
   ].filter(Boolean);
   if (warn.length && !force) {
     $('submitanyway').hidden = false;
-    if (open.length) jumpToAttention(open);
+    const cards = late.map((i) => ({ f: fields[i], i, card: $('fields').children[i] }));
+    if (cards.length || open.length) jumpToAttention(cards.length ? cards : open);
     throw Error(
       'Submit blocked, could not continue. Nothing was clicked.\n' +
         warn.join('\n') +
@@ -7410,8 +7780,10 @@ async function submitApplication(force) {
 $('submitapp').onclick = guard(() => submitApplication(false));
 $('submitanyway').onclick = guard(() => submitApplication(true));
 // Scans the tab and replaces the cards, keeping drafts for questions that are still there. found.added lists the cards for questions that were not in the panel before.
-async function rescan(t) {
-  const same = await samePage(t);
+// `auto`: the panel does it by itself. A card that could not be filled then keeps its mark and reason, and a new required question is marked.
+async function rescan(t, auto = false) {
+  const same = await samePage(t),
+    failed = failedCards();
   const old = fields,
     drafts = answers,
     marks = changes,
@@ -7442,8 +7814,12 @@ async function rescan(t) {
     if (isCaptcha(f) && !f.existing) answers[i] = { note: CAPTCHA_NOTE };
   });
   seedResume(!!(await chrome.storage.local.get('settings')).settings?.autoApprove);
-  render();
   found.added = fields.flatMap((f, i) => (pairs.has(f) ? [] : [i]));
+  found.failed = new Map(auto && same ? fields.flatMap((f) => (failed.has(pairs.get(f)) ? [[f, failed.get(pairs.get(f))]] : [])) : []);
+  if (auto)
+    for (const i of found.added) if (fields[i].required && !fields[i].existing && !isCaptcha(fields[i])) changes.set(i, 'attention');
+  render();
+  showFailed(found.failed);
   return found;
 }
 $('scan').onclick = guard(
@@ -7522,19 +7898,82 @@ $('scan').onclick = guard(
   true,
   true,
 );
+// Runs in the page after a fill: a site can ask its server first which question comes next (Ashby shows "How many hours per week are you
+// available?" 0.6 s after "Part-time" was ticked). Waits for a control or label that was not there at the last scan, for 1.5 s after the
+// last choice: longer while the site still gets replies or needed more time for them before, shorter after a text where it asked nothing.
+async function moreToCome() {
+  const { sel, seen } = globalThis.__applypilotShown || {},
+    net = globalThis.__applypilotNet || { answered: 0, chosen: 0, replied: 0, slowest: 0 },
+    pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  if (!seen) return false;
+  for (;;) {
+    if ([...document.querySelectorAll(sel)].some((e) => !seen.has(e) && e.getClientRects().length)) {
+      // The rest of the question, its choices for example, can follow.
+      await pause(200);
+      return true;
+    }
+    const now = performance.now(),
+      { answered, chosen, replied, slowest } = net,
+      enough = Math.max(1500, slowest * 1.5 + 300);
+    if (
+      globalThis.__applypilotStop ||
+      now - answered > 6000 ||
+      ((!chosen || now - chosen > enough) && now - answered > (replied ? enough : 400) && (!replied || now - replied > 600))
+    )
+      return false;
+    await pause(100);
+  }
+}
+// The questions on the page that the list does not have. `wait`: right after a fill, when one can still come.
+async function askedSince(t, wait = false, signal) {
+  const look = async () => {
+    try {
+      const now = (await run(t, scanPage, [true], target.frameId))?.fields;
+      return now?.length ? newQuestions(now, fields) : null;
+    } catch {
+      return null;
+    }
+  };
+  let found = await look();
+  for (let n = 0; wait && found && !found.length && !signal?.aborted && n < 8; n++) {
+    let more = false;
+    // Stop ends the wait as well.
+    filling = { t, frameId: target.frameId };
+    try {
+      more = await run(t, moreToCome, [], target.frameId);
+    } catch {
+    } finally {
+      filling = null;
+    }
+    if (!more) break;
+    found = await look();
+  }
+  return found || [];
+}
+// The cards a fill could not do, with the reason: they keep both when the panel itself draws the list anew.
+const failedCards = () =>
+  new Map(
+    [...$('fields').children].flatMap((card, i) =>
+      card.dataset.problem === '1' && fields[i] ? [[fields[i], card.querySelector('.note')?.textContent || '']] : [],
+    ),
+  );
+const showFailed = (failed) =>
+  fields.forEach((f, i) => {
+    const card = $('fields').children[i];
+    if (!card || f.existing || !failed.has(f)) return;
+    card.dataset.problem = '1';
+    card.querySelector('.note').textContent = failed.get(f);
+  });
 // Questions that the site adds while the form is being filled (for example a follow-up shown after choosing "No"): find them without a manual rescan, draft them, and in one-click mode fill them too.
 async function followUp(auto, signal, round = 0) {
   if (signal?.aborted || !fields.length || round > 2) return;
   const t = await tab();
   if (!target || t.id !== target.id || !(await samePage(t))) return;
-  let now = null;
-  try {
-    now = (await run(t, scanPage, [true], target.frameId))?.fields;
-  } catch {}
-  if (!now?.length) return;
-  if (!newQuestions(now, fields).length) return;
-  const base = $('status').textContent;
-  const added = (await rescan(t)).added;
+  const base = $('status').textContent,
+    asked = await askedSince(t, true, signal);
+  if (signal?.aborted && $('status').textContent !== base) status(base);
+  if (signal?.aborted || !asked.length) return;
+  const { added, failed } = await rescan(t, true);
   if (!added.length) return;
   const names = added.map((i) => fields[i].question.slice(0, 60)).join('; '),
     many = added.length > 1;
@@ -7548,6 +7987,7 @@ async function followUp(auto, signal, round = 0) {
     } catch {
       render();
     }
+    showFailed(failed);
   }
   if (signal?.aborted) return;
   if (auto && fillAllAuto) {

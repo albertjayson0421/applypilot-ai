@@ -811,3 +811,18 @@ Fixes for everything a code review of v0.5.48 found, and for what the check on l
 - CAPTCHA: a consent that mentions reCAPTCHA and questions about CAPTCHAs are ordinary questions again. "What is 4 + 5?", "Enter the text shown in the image" and more names of such boxes are recognised. The text of an old picture is not typed again for a new one, and a CAPTCHA no longer counts as a failed answer to retry.
 - AI: when one model is not offered (HTTP 404) and the other is only rate limited, Generate waits and asks again instead of giving up.
 - Problem report: also removed are a town given alone or in a remark, each part of an address, e-mail addresses cut off anywhere, the organisation or project at the AI provider, values and choices of web components, chosen skills such as "ASP.NET", and what the site said after Submit unless it consists of everyday words. "Willing to relocate: Yes" no longer removes every "Yes" from a report.
+
+### v0.5.50
+
+For two reports: a question on an Ashby form that was missing in the panel ("How many hours per week are you available?"), and two dropdowns on Comeet that were listed without options and stayed empty.
+
+- Fill: questions that the website adds a moment later are found. Ashby asks its own server first, so "How many hours per week are you available?" came 0.6 seconds after "Part-time" was ticked, and the panel had looked only once, right after filling. It now looks until 1.5 seconds after the last choice, longer while the website is still loading something, and never longer than 6 seconds. The new question is added and drafted like the others. Stop ends the wait.
+- Fill: several boxes of one question are ticked one after another, each after the website has answered to the one before. They used to be ticked in the same moment. On Ashby the requests could then overtake each other, and its server lost the last box ("Part-time") although the page showed it as ticked; the question that depends on it did not come either. On websites that send nothing, such a form takes about a second longer.
+- Submit: before it clicks, the panel looks once more for questions that are not in its list, for example because you ticked something on the website yourself. It adds them, names them and clicks nothing, without calling the AI.
+- Panel: when it adds questions by itself, a required one is marked as needing attention, and cards that could not be filled keep their reason.
+- Scan and Fill: dropdowns made of a button with a plain list behind it have their options and are filled: Comeet, Bootstrap 3, 4 and 5, React-Bootstrap, and the menus of Radix, Headless UI and MUI. An answer that is changed later is filled again, and the menu is closed afterwards.
+- Such a list counts as the options of a question only when its button asks for a choice ("Choose") or shows one of the rows ("Yes"). Share and account menus, menus that lead to other pages, the menus of a text editor and hints below a field are not listed. A menu that adds a file ("From this computer") is never pressed.
+- Scan: a question that has a name of its own for screen readers ("Choose answer for Are you legally authorized to work in the US?") is called what the page asks, with its required mark. State and Country on BambooHR now show their * as well.
+- Scan: a dropdown is no longer marked as required because another list beside it is. Pages with hundreds of menu buttons are scanned faster.
+- Problem report: the chosen row of such a menu is not marked in it.
+- Not supported yet: a dropdown whose list holds tick boxes for several answers is not listed. Answer it on the website.
