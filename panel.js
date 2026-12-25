@@ -3642,9 +3642,13 @@ async function pageAgent(mode, ...agentArgs) {
         if (said) return [clean(said)];
         if (o.getClientRects().length) return (o.innerText || o.textContent).split('\n').map(clean).filter(Boolean);
         const lines = [],
-          walk = document.createTreeWalker(o, NodeFilter.SHOW_TEXT);
+          walk = document.createTreeWalker(o, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
         let last = null;
         for (let n; (n = walk.nextNode());) {
+          if (n.nodeType === 1) {
+            if (n.tagName === 'BR') last = null;
+            continue;
+          }
           let block = n.parentElement,
             gone = false;
           for (; block !== o; block = block.parentElement) {
@@ -3832,7 +3836,7 @@ async function pageAgent(mode, ...agentArgs) {
             ...(await closeDropdown(trigger, {
               before,
               always: silent,
-              rows: () => read().length > 0,
+              rows: () => read().some(onScreen),
               menu: () => menuOf(trigger(), { not }),
             })),
           );
@@ -4357,42 +4361,98 @@ async function pageAgent(mode, ...agentArgs) {
       );
     return { url: location.href, fields: out };
   }
-  async function fillPage(items, url) {
-    if (location.href !== url) throw Error('Page changed; rescan');
+  // `more`: another run of the same fill, for answers that did not stay or an upload that comes last.
+  async function fillPage(items, url, more = false) {
+    // A row that is a link to "#" changes the address, but not the page. "#/apply" can be another page.
+    const place = (u) => u.replace(/#(?![/!]).*$/, '');
+    if (place(location.href) !== place(url)) throw Error('Page changed; rescan');
     globalThis.__applypilotStop = false;
     const results = [];
     // For moreToCome() and tickSent(): when the last answer was given and the last choice was made, and the replies the site has got from
     // its server since the fill began (`sent`: when the newest request that has its reply was made). An upload takes its own time: it does not
-    // count as the slowest reply, nor does anything else sent before it was done (`file`).
-    globalThis.__applypilotNet?.observer?.disconnect();
-    const net = (globalThis.__applypilotNet = { answered: performance.now(), chosen: 0, replied: 0, slowest: 0, sent: 0, file: 0 }),
-      began = net.answered;
-    if (typeof PerformanceObserver === 'function')
+    // count as the slowest reply, nor does anything else sent before it was done (`file`). `aside` and `asideSlow`: the same as `sent` and
+    // `slowest` for requests that are hardly the answer being saved. Another run of the same fill goes on with all of this.
+    const old = globalThis.__applypilotNet,
+      net = (globalThis.__applypilotNet = (more && old) || {
+        answered: performance.now(),
+        chosen: 0,
+        replied: 0,
+        slowest: 0,
+        sent: 0,
+        file: 0,
+        aside: 0,
+        asideSlow: 0,
+        missed: 0,
+        far: 0,
+      });
+    const asks = (x) => /^(?:fetch|xmlhttprequest)$/.test(x.initiatorType);
+    // Statistics, and anything sent to another website.
+    const isAside = (name) => {
+      const site = (h) =>
+        /^[\d.]+$|:/.test(h)
+          ? h
+          : h
+              .split('.')
+              .slice(/\.(?:com?|org|net|gov|edu|ac)\.[a-z]{2}$/.test(h) ? -3 : -2)
+              .join('.');
       try {
-        net.observer = new PerformanceObserver((list) => {
-          for (const x of list.getEntries())
-            if (/^(?:fetch|xmlhttprequest)$/.test(x.initiatorType) && x.startTime >= began) {
+        const u = new URL(name);
+        return (
+          site(u.hostname) !== site(location.hostname) ||
+          /(?:^|[/_-])(?:analytics|track(?:ing|er)?|telemetry|metrics|beacon|collect|heartbeat|rum|logs?)(?=[/_.-]|$)/i.test(u.pathname)
+        );
+      } catch {
+        return false;
+      }
+    };
+    if (net !== old) {
+      old?.observer?.disconnect();
+      const began = net.answered;
+      if (typeof PerformanceObserver === 'function')
+        try {
+          net.observer = new PerformanceObserver((list) => {
+            for (const x of list.getEntries()) {
+              if (!asks(x) || x.startTime < began) continue;
               net.replied = Math.max(net.replied, x.responseEnd);
               if (x.startTime > net.file) net.slowest = Math.max(net.slowest, x.duration);
-              net.sent = Math.max(net.sent, x.startTime);
+              if (isAside(x.name)) {
+                net.aside = Math.max(net.aside, x.startTime);
+                net.asideSlow = Math.max(net.asideSlow, x.duration);
+              } else net.sent = Math.max(net.sent, x.startTime);
             }
-        });
-        net.observer.observe({ type: 'resource' });
-      } catch {}
+          });
+          net.observer.observe({ type: 'resource' });
+        } catch {}
+      // How long this site takes for a reply, as far as the page shows it before the first answer.
+      net.usual = Math.max(
+        0,
+        ...(performance.getEntriesByType?.('resource') || [])
+          .filter((x) => asks(x) && !isAside(x.name))
+          .slice(-10)
+          .map((x) => x.duration),
+      );
+      net.missed = net.observer ? 0 : Infinity;
+    }
     // Several boxes of one question. A site can send its server all ticked boxes with every tick, and two such requests on their way at once
     // can overtake each other: then the server keeps the older one, and the application lacks a box that the page shows as ticked (Ashby).
-    // So the next tick waits for the reply to the last one, made at `t`: 1.2 s while nobody knows whether this site sends anything, longer
-    // once it did. `missed`: the first tick that got no reply in time. Until one comes after all, a moment between two ticks is enough.
-    let missed = net.observer ? 0 : Infinity;
+    // So the next tick waits for the reply to the last one, made at `t`: 1.2 s while nobody knows whether this site sends anything (more if
+    // its server is slow), longer once it did. `missed`: the first tick that got no reply in time. Until one comes after all, a moment between
+    // two ticks is enough. `far`: the first tick that only got replies from aside. The answers may go there, so such a reply counts from then
+    // on, but not before the slowest of them would be back.
     const tickSent = async (t) => {
       const most = () => {
-        if (missed && net.sent >= missed) missed = 0;
-        return missed ? 100 : net.sent ? Math.min(4000, net.slowest * 2 + 600) : 1200;
+        if (net.missed && net.sent >= net.missed) net.missed = 0;
+        return net.missed ? 100 : net.sent ? Math.min(4000, net.slowest * 2 + 600) : Math.min(4000, Math.max(1200, net.usual * 2 + 600));
       };
-      while (net.sent < t && performance.now() - t < most() && !globalThis.__applypilotStop) await pause(20);
+      const back = () => {
+        if (net.far && net.sent >= net.far) net.far = 0;
+        return net.sent >= t || (!!net.far && net.aside >= t && performance.now() - t >= Math.min(1500, net.asideSlow * 1.2 + 100));
+      };
+      while (!back() && performance.now() - t < most() && !globalThis.__applypilotStop) await pause(20);
       // The page works the reply in.
-      if (net.sent >= t) await pause(30);
-      else missed ||= t;
+      if (back()) await pause(30);
+      else if (net.aside >= t) net.far ||= t;
+      else net.missed ||= t;
     };
     const phoneCountry = (e) => {
       if (!e || e.matches('input:not([role=combobox]),textarea') || e.labels?.length) return false;
@@ -5455,7 +5515,8 @@ async function pageAgent(mode, ...agentArgs) {
       };
       const openers = [() => pressKey(e, 'ArrowDown'), () => press(ctl || e), ...(ctl ? [() => press(e)] : [])];
       // A list that is on the page while this dropdown says it is closed is another one's: it is fading out, or was left open.
-      if (e.getAttribute('aria-expanded') === 'false') {
+      // One that never says so can take the rows of any menu on the page as well.
+      if ((e.getAttribute('aria-expanded') ?? (lists.includes('menu') ? 'false' : null)) === 'false') {
         for (let i = 0; i < 10 && options().some(onScreen); i++) await wait(50);
         for (const l of document.querySelectorAll(lists)) if (onScreen(l)) others.set(l, l.textContent);
       }
@@ -9040,7 +9101,9 @@ async function fill(verifiedOnly = false, signal) {
     filling = { t, frameId: target.frameId };
     let again;
     try {
-      again = await run(t, fillPage, [retry.map((x) => x.a), target.frameUrl ?? target.url], target.frameId);
+      again = await run(t, fillPage, [retry.map((x) => x.a), target.frameUrl ?? target.url, true], target.frameId);
+    } catch {
+      // The page is another one now. What the first run did still counts.
     } finally {
       filling = null;
     }
@@ -9052,7 +9115,9 @@ async function fill(verifiedOnly = false, signal) {
     filling = { t, frameId: target.frameId };
     let more;
     try {
-      more = await run(t, fillPage, [later, target.frameUrl ?? target.url], target.frameId);
+      more = await run(t, fillPage, [later, target.frameUrl ?? target.url, true], target.frameId);
+    } catch (e) {
+      more = later.map(() => 'Not uploaded: ' + (e?.message || 'the page changed'));
     } finally {
       filling = null;
     }

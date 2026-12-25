@@ -826,3 +826,14 @@ For two reports: a question on an Ashby form that was missing in the panel ("How
 - Scan: a dropdown is no longer marked as required because another list beside it is. Pages with hundreds of menu buttons are scanned faster.
 - Problem report: the chosen row of such a menu is not marked in it.
 - Not supported yet: a dropdown whose list holds tick boxes for several answers is not listed. Answer it on the website.
+
+### v0.5.51
+
+Fixes for the seven problems that a code review of v0.5.50 found.
+
+- Fill: on a slow server, or on a website that also sends statistics with every tick, boxes of one question could still get lost. The panel now sees from earlier requests how slow the server is, and a reply to a statistics request no longer counts as the answer being saved. When the answers go to another website, the boxes are ticked at the pace of its replies.
+- Fill: a second run for answers that did not stay keeps what the first run learned. A question that the website added late could be missed when the second run was short.
+- Fill: a dropdown with rows that are links to "#" changes the address of the page. The second run and a resume upload that comes last were then left out. When the page really changes before a second run, the results of the first run are kept.
+- Fill: a dropdown that does not say whether it is open no longer takes the rows of another menu that is already open on the page.
+- Scan: such a dropdown is closed once after its options were read, and not opened again. Before, a few of them could use up the time for reading options.
+- Scan: a line break in an option of a closed menu is read as a space ("Full-time 40 hours", not "Full-time40 hours"), so the option can be filled.
