@@ -7,9 +7,10 @@ const logStatus = (m) => {
   reportLog.push(new Date().toISOString().slice(11, 19) + ' ' + m);
   if (reportLog.length > 40) reportLog.shift();
 };
-const status = (t) => {
+// forLog: the same message without what it quotes from a website (statusQuoting).
+const status = (t, forLog = t) => {
   const message = String(t);
-  logStatus(message);
+  logStatus(String(forLog));
   const bar = $('status').closest('.statusbar'),
     counters = $('statusCounters');
   const match = message.match(/(\d+) drafts available · (\d+) need attention|(\d+) filled · (\d+) skipped or need attention/);
@@ -383,14 +384,18 @@ let memory = { facts: {}, knowledge: [], answers: {} },
 const dismissedLearning = new Set();
 let busy = false,
   generation = null;
-// After a Submit click the site did not confirm in time (a captcha, a slow server): the tab is watched a while longer.
+// After a Submit click the site did not confirm in time (a captcha, a slow server): the tab is watched a while longer. lastSubmit is that
+// click, also when the watch has ended: another click may apply twice.
 let pendingSubmit = null,
-  lastPending = null;
+  lastPending = null,
+  lastSubmit = null;
+// The watch goes on after another button, except after one that reads a form anew (endsWatch) or clears the application.
 const guard =
-  (fn, canStop = false) =>
+  (fn, canStop = false, endsWatch = false) =>
   async () => {
     if (busy) return;
     busy = true;
+    const watched = pendingSubmit;
     lastPending = pendingSubmit;
     pendingSubmit = null;
     $('spinner').hidden = false;
@@ -412,6 +417,7 @@ const guard =
       $('spinner').hidden = true;
       document.querySelectorAll('button').forEach((b) => (b.disabled = false));
       counter();
+      if (watched && !endsWatch && !pendingSubmit && lastSubmit === watched) watchSubmit(watched);
     }
   };
 // Finds the application's final submit control in the page. It clicks only when click===true, which only the panel's confirmed Submit button passes.
@@ -509,9 +515,11 @@ async function submitPage(click) {
     ),
   ];
   const invalid = () => problems().length;
+  // Fields the site itself marks as wrong. A box that is only empty can also be one the site emptied after it took the application.
+  const marked = () => [...document.querySelectorAll('[aria-invalid=true]')].filter((e) => visible(e) && !answeredGroup(e)).length;
   if (!click) {
     const names = problems();
-    return { found: true, label, disabled, invalid: names.length, names: names.slice(0, 8) };
+    return { found: true, label, disabled, invalid: names.length, marked: marked(), names: names.slice(0, 8) };
   }
   if (disabled) return { found: true, label, disabled: true };
   const alerts = () =>
@@ -525,37 +533,66 @@ async function submitPage(click) {
       .filter((t) => t.length > 2);
   const old = new Set(alerts());
   // A success message can stand in a popup that closes again after seconds: what the site shows after the click is written down.
+  const lines = (e) =>
+    String(e.innerText || e.textContent || '')
+      .replace(/\s+/g, (m) => (m.includes('\n') ? '\n' : ' '))
+      .trim();
+  const messages = () => [
+    ...document.querySelectorAll(
+      '[role=alert],[role=status],[role=dialog],[role=alertdialog],[aria-live=assertive],[aria-live=polite],dialog[open],[class*=success i],[class*=toast i],[class*=snackbar i],[class*=alert i]',
+    ),
+  ];
+  // A site can keep the message ready on the page and only fade it in, or slide it in from outside the window, by itself or in its container.
+  const showing = (e) => {
+    if (!visible(e) || getComputedStyle(e).visibility === 'hidden') return false;
+    const r = e.getBoundingClientRect(),
+      outside = r.width > 0 && (r.bottom <= 0 || r.right <= 0 || r.top >= innerHeight || r.left >= innerWidth);
+    for (let a = e; a && a !== document.body; a = a.parentElement) {
+      const c = getComputedStyle(a);
+      if (c.opacity === '0' || (outside && c.position === 'fixed')) return false;
+    }
+    return true;
+  };
+  // "Submit application? [Cancel] [Submit]" asks the user something, whatever its words say.
+  const asks = (e) =>
+    [...(e.closest('[role=dialog],[role=alertdialog],dialog') || e).querySelectorAll('button,[role=button],input[type=button],a')].some(
+      (x) =>
+        visible(x) &&
+        /^(?:cancel|no|not now|(?:go )?back|keep editing|abbrechen|nein|zurück|annuler|non|retour|cancelar|volver|voltar|annulla|indietro|annuleren|nee|terug|anuluj|nie|avbryt|nej|tillbaka|annuller|tilbage|zrušit|iptal|キャンセル|取消|취소)$/i.test(
+          text(x),
+        ),
+    );
   const notices = () =>
-    [
-      ...document.querySelectorAll(
-        '[role=alert],[role=status],[role=dialog],[role=alertdialog],[aria-live=assertive],[aria-live=polite],dialog[open],[class*=success i],[class*=toast i],[class*=snackbar i],[class*=alert i]',
-      ),
-    ]
-      .filter((e) => visible(e) && !e.closest('button,a,[role=button]') && !e.querySelector('[data-applypilot]'))
-      // A site can keep the message ready on the page and only fade it in.
-      .filter((e) => {
-        const c = getComputedStyle(e);
-        return c.visibility !== 'hidden' && c.opacity !== '0';
-      })
-      .map((e) =>
-        String(e.innerText || e.textContent || '')
-          .replace(/\s+/g, ' ')
-          .trim(),
-      )
-      .filter((t) => t.length > 2 && t.length <= 600);
-  const seen = new Set(notices()),
-    said = (globalThis.__applypilotSaid = []);
+    messages()
+      .filter((e) => showing(e) && !e.closest('button,a,[role=button]') && !e.querySelector('[data-applypilot]'))
+      .map((e) => ({ e, text: lines(e) }))
+      .filter((x) => x.text.length > 2 && x.text.length <= (x.e.getAttribute('role') === 'alert' ? 2000 : 600));
+  const waiting = new Set(messages().filter((e) => !showing(e))),
+    seen = new Set(notices().map((x) => x.text)),
+    log = (globalThis.__applypilotSaid = { texts: [], before: lines(document.body).replace(/\n/g, ' ') });
   // As long as the panel waits for the confirmation (SUBMIT_WATCH).
   const until = Date.now() + 200000;
   const listen = setInterval(() => {
-    if (Date.now() > until || globalThis.__applypilotSaid !== said) return clearInterval(listen);
-    for (const t of notices()) {
-      if (seen.has(t)) continue;
-      seen.add(t);
-      if (said.length < 10 && !said.some((x) => x.includes(t))) said.push(t);
+    if (Date.now() > until || globalThis.__applypilotSaid !== log) return clearInterval(listen);
+    for (const x of notices()) {
+      if (seen.has(x.text)) continue;
+      seen.add(x.text);
+      // "Sending your files 7 %", "… 14 %": one message.
+      const same = (t) => t.replace(/\d+/g, '#');
+      log.texts = log.texts.filter((o) => same(o.text) !== same(x.text)).slice(-23);
+      // What it says, without its buttons and links ("×", "Create a profile").
+      let says = '\n' + x.text + '\n';
+      for (const b of x.e.querySelectorAll('button,[role=button],a')) {
+        const t = lines(b),
+          i = t ? says.lastIndexOf(t) : -1;
+        if (i > 0 && /\s/.test(says[i - 1]) && /[\s.,;!?]/.test(says[i + t.length]))
+          says = says.slice(0, i) + '\n' + says.slice(i + t.length);
+      }
+      log.texts.push({ text: x.text, says: says.trim(), asks: asks(x.e), revealed: waiting.has(x.e) });
     }
   }, 300);
-  const invalidBefore = invalid();
+  const invalidBefore = invalid(),
+    markedBefore = marked();
   b.scrollIntoView({ block: 'center' });
   b.click();
   await new Promise((r) => setTimeout(r, 2500));
@@ -567,78 +604,176 @@ async function submitPage(click) {
     clicked: true,
     invalid: invalid(),
     invalidBefore,
+    markedBefore,
     still: b.isConnected && visible(b),
     alert: alert.slice(0, 200),
   };
 }
+// What the website says about the application: on the page, and in the messages it showed since the click (submitPage writes them down, so
+// one that is closed again counts too). `phrases` holds how often each wording is there: a form may itself say "Thank you for your interest
+// in applying" before anything is submitted.
 function submitResult(reset) {
   if (reset) delete globalThis.__applypilotSaid;
-  const page = String(document.body?.innerText || document.body?.textContent || '').replace(/\s+/g, ' '),
-    // Messages shown since the click, also when their popup is closed by now (submitPage writes them down).
-    said = globalThis.__applypilotSaid || [];
-  const t = [page, ...said.filter((x) => !page.includes(x))].join(' \n');
-  const all = [
-    ...t.matchAll(
-      /thank(?:s| you)(?: so much| very much)? for (?:applying|your (?:application|interest|submission))|(?:your )?application (?:has been |was |is )?(?:successfully )?(?:submitted|received|sent)\b|successfully (?:submitted|applied)|we(?:['’]ve| have) (?:successfully )?received your application|application complete\b|you(?:['’]ve| have)(?: now| successfully)? applied\b(?! (?:to|for|filters?)\b)/gi,
-    ),
+  const flat = (v) => v.replace(/\n/g, ' '),
+    page = String(document.body?.innerText || document.body?.textContent || '').replace(/\s+/g, (m) => (m.includes('\n') ? '\n' : ' ')),
+    log = globalThis.__applypilotSaid,
+    said = log?.texts || [];
+  const WORDS =
+    /thank(?:s| you)(?: so much| very much)? for (?:applying|your (?:application|interest|submission))|(?:your )?application (?:has been |was |is )?(?:successfully )?(?:submitted|received|sent)\b|successfully (?:submitted|applied)|we(?:['’]ve| have) (?:successfully )?received your application|application complete\b|you(?:['’]ve| have)(?: now| successfully)? applied\b(?! (?:to|for|filters?)\b)|(?:your )?submission (?:has been |was |is )?(?:successful\b|(?:successfully )?(?:submitted|received|sent)\b)|your (?:response|form) (?:has been |was )(?:successfully )?(?:submitted|received|recorded|sent)\b|thank you for your message\. it has been sent\b/gi;
+  // The sentence around a place in the text: [what stands before it, what follows it].
+  const around = (text, from, to) => [
+    text.slice(Math.max(...['.', '!', '?', '\n'].map((c) => text.lastIndexOf(c, from - 1))) + 1, from),
+    text.slice(to).match(/^[^.!?\n]*[.!?]?/)[0],
   ];
-  const m = all[0];
-  // phrases: how often each confirmation wording is on the page. A form may itself say "Thank you for your interest in applying" before anything is submitted.
-  const phrases = {};
-  for (const x of all) phrases[x[0].toLowerCase()] = (phrases[x[0].toLowerCase()] || 0) + 1;
-  const snippets = all.slice(0, 20).map((x) => [x[0].toLowerCase(), t.slice(x.index, x.index + 110).trim()]);
-  // A message that came up after the click and begins with success or thanks (Zoho Recruit: "Success! Thank you. We will get back to
-  // you soon..."), without a word about a problem or about something else than the application.
-  for (const x of said)
-    if (
-      /^(?:success\b|thank(?:s| you)\b|congratulations\b)/i.test(x) &&
-      !/\b(?:error|fail\w*|unable|cannot|can['’]t|could ?n[o'’]t|not|wrong|again|invalid|missing|required|already|saved?|draft|profile|password|verif\w*|code|upload\w*|cookies?|subscri\w*|newsletter|alerts?|sign\w*|log(?:ged)? ?in|next step|continue)\b/i.test(
-        x,
-      )
-    ) {
-      phrases['message: ' + x] = 1;
-      snippets.push(['message: ' + x, x.slice(0, 110)]);
-    }
+  // "Once your application is submitted, you cannot make any changes", "No application was submitted", "Application submitted?": a
+  // condition, a denial or a question confirms nothing.
+  const claims = (text) =>
+    [...flat(text).matchAll(WORDS)].filter((m) => {
+      if (/^thank/i.test(m[0])) return true;
+      const [before, after] = around(text, m.index, m.index + m[0].length),
+        clause = before.split(/[:;]|\s[–—-]\s/).pop();
+      return !(
+        /\b(?:once(?! again| more)|when(?:ever)?|while|after|before|until|till|if|unless|as soon as|by the time|whether)\b/i.test(clause) ||
+        /\b(?:could ?n[o'’]t|(?:cannot|can['’]t)(?! wait)|unable to|failed to)\b/i.test(before) ||
+        /\b(?:no|not|never|without)\s+(?:your |the |an? |any )?$/i.test(before) ||
+        (/^(?:your )?(?:application|submission)/i.test(m[0]) &&
+          /\b(?:have|get|getting|having|want|need)\s+(?:the |an? |this )?$/i.test(before)) ||
+        /^\s*\?/.test(after) ||
+        (/\?$/.test(after) && /^\W*(?:has|have|is|was|did|do|are|would|want|ready|sure|shall|submit)\b/i.test(before)) ||
+        /^(?:\s+to\s[^,;]{1,40}?)?,?\s*(?:only\s+)?(?:once|when|if|after|as soon as|by)\s+(?:you|clicking|pressing|submitting|confirming)\b/i.test(
+          after,
+        )
+      );
+    });
+  // Zoho Recruit: "Success! Thank you. We will get back to you soon...". Thanks alone can mean anything ("Thank you! Please confirm your
+  // address to complete your application."): the message has to promise an answer, and to speak of no problem and of nothing left to do.
+  const PROMISE =
+    /\b(?:get|getting|come|reach|revert|respond|reply) (?:(?:back|out) )?to you\b|\bbe in (?:touch|contact)\b|\bin (?:touch|contact) with you\b|\bhear (?:back )?from (?:us|our|the)\b|\b(?:contact|call|notify|inform) you\b|\blet you know\b|\breview(?:ing)? your (?:application|profile|details|information|resume|cv|submission)\b/i;
+  const OPEN =
+    /\b(?:cannot|can['’]t|will not|won['’]t|unable|confirm\w*|verif\w*|code|sign\w*|log(?:ged)? ?in|upload\w*|attach\w*|(?:complete|finish) (?:your|the|this|it)|you(?:['’]ve| have)? (?:submit|send|sent|fill|provide|click|press|complet|finish)\w*)\b/i;
+  const OTHER =
+    /\b(?:errors?|fail\w*|unable|cannot|\w+n['’]t|not|unfortunately|sorry|regret|closed|filled|expired|wrong|again|invalid|missing|requir\w*|incomplete|already|sav(?:e|ed|ing)|draft|profile|password|verif\w*|confirm\w*|complet\w*|finish\w*|code|upload\w*|attach\w*|cookies?|subscri\w*|newsletter|alerts?|sign\w*|log(?:ged)? ?in|to go)\b/i;
+  const thanks = ({ says, revealed }) => {
+    const parts = says
+      .split(/(?<=[.!?])\s+|\n/)
+      .map((x) => x.replace(/^[^\p{L}\p{N}]+/u, '').trim())
+      .filter(Boolean);
+    const first = parts.findIndex((x) => /^(?:success\b|thank(?:s| you)\b|congratulations\b)/i.test(x)),
+      promise = parts.findIndex((x, i) => first >= 0 && i >= first && PROMISE.test(x));
+    // A promise that stood on the page before the click says nothing about it.
+    return promise >= 0 &&
+      !OPEN.test(parts[promise]) &&
+      !parts.some((x, i) => i !== promise && OTHER.test(x)) &&
+      (revealed || !log.before.includes(parts[promise]))
+      ? parts.slice(first).join(' ')
+      : '';
+  };
+  const phrases = {},
+    // [wording, the words the website shows, sure: no greeting that a page can also show before anything was sent]
+    snippets = [];
+  const add = (k, words, sure) => {
+    phrases[k] = (phrases[k] || 0) + 1;
+    snippets.push([k, words.trim(), sure]);
+  };
+  const greeting = (m) => /for your interest$/i.test(m[0]);
+  // A job posting thanks for the interest too: beside a button to apply that confirms nothing.
+  const posting = [...document.querySelectorAll('button,a,[role=button],input[type=submit],input[type=button]')].some(
+    (b) =>
+      b.getClientRects().length &&
+      /^(?:(?:quick|easy) )?apply(?: now| here| online| today| (?:for|to) (?:this|the) (?:job|position|role))?$/i.test(
+        String(b.innerText || b.value || b.textContent || '').trim(),
+      ),
+  );
+  const found = claims(page).filter((m) => !(posting && greeting(m)));
+  for (const m of found.slice(0, 200)) add(m[0].toLowerCase(), flat(page).slice(m.index, m.index + 110), !greeting(m));
+  // A message that names a mistake. Only after one of these, or when the site marks fields as wrong, the panel asks to correct the form and
+  // to submit again: after any other message the application may have been sent.
+  const MISTAKE =
+    /\b(?:errors?|fail(?:ed|ure|s)?|invalid|incorrect|incomplete|(?<!\bno [\w ]{0,30})required|missing|must|unable|could ?n[o'’]t|(?:cannot|can['’]t)(?! (?:wait|make|change|edit|undo|be (?:changed|edited|undone|reversed)))|(?:did|was|were|is|are|has|have) ?n[o'’]t|wrong|expired|(?:try|check) again|please (?:fill|enter|select|choose|correct|complete|provide|attach|upload|answer|add|agree|accept|tick|solve)|too (?:long|short|large|big|many)|fehler\w*|fehlgeschlagen|ungültig\w*|pflichtfeld\w*|erreurs?|obligatoires?|obligatori[oa]s?|inválid[oa]s?|erros?|obrigatóri[oa]s?|errore|obbligatori[oa]?|fout|verplichte?)\b/i;
+  let error = '';
+  for (const x of said) {
+    if (x.asks) continue;
+    const words = thanks(x),
+      count = snippets.length;
+    if (words) add('message: ' + words, words.slice(0, 110), true);
+    else if (!/\b(?:errors?|failed|failure|went wrong|try(?:ing)? again|could ?n[o'’]t|invalid|missing)\b/i.test(x.says))
+      for (const m of claims(x.says)) {
+        const sentence = flat(around(x.says, m.index, m.index + m[0].length).join(m[0])).trim();
+        // The popup around the form can have said it all along ("Thank you for applying to Acme"): only a sentence that is new counts.
+        if (!greeting(m) && (x.revealed || !log.before.includes(sentence)))
+          add('message: ' + sentence, flat(x.says).slice(m.index, m.index + 110), true);
+      }
+    if (snippets.length === count && MISTAKE.test(x.says)) error = flat(x.says).slice(0, 200);
+  }
+  const boxes = [...document.querySelectorAll('[data-applypilot]')].filter(
+    (e) => e.getClientRects().length || e.parentElement?.getClientRects().length,
+  );
   return {
-    said: said.slice(0, 3).map((x) => x.slice(0, 200)),
-    confirmation: m ? t.slice(m.index, m.index + 110).trim() : '',
+    said: said
+      .map((x) => x.text)
+      .filter((t, i, all) => !all.some((o, j) => j !== i && o.includes(t)))
+      .slice(-3)
+      .map((t) => flat(t).slice(0, 200)),
+    error,
+    confirmation: found[0]
+      ? flat(page)
+          .slice(found[0].index, found[0].index + 110)
+          .trim()
+      : '',
     phrases,
     snippets,
-    left: [...document.querySelectorAll('[data-applypilot]')].filter(
-      (e) => e.getClientRects().length || e.parentElement?.getClientRects().length,
+    left: boxes.length,
+    // Text boxes of the form that still hold something: none are left when the site empties the form after it took the application.
+    typed: boxes.filter(
+      (e) =>
+        (e.matches('textarea') || (e.matches('input') && !/^(?:checkbox|radio|file|hidden|range|button|submit)$/.test(e.type))) &&
+        !/^\s*(?:\(?\+\d{1,4}\)?)?\s*$/.test(e.value || ''),
     ).length,
   };
 }
-// The same question before and after the site changed its required mark ("First Name *" once empty, "First Name" once filled).
-const bareQuestion = (q) =>
-  String(q ?? '')
-    .trim()
-    .replace(/^\*\s*|\s*\*$/g, '')
-    .trim()
-    .toLowerCase();
-const questionKey = (f) => f.type + '|' + bareQuestion(f.question);
-// The fields of a list that ask what f asks: with the same required mark, or else without looking at it.
-const sameQuestion = (list, f, options = false) => {
-  const key = (x, q) => JSON.stringify([q, x.type, options ? x.options : 0]),
-    exact = (x) => key(x, String(x.question).trim().toLowerCase()),
-    bare = (x) => key(x, bareQuestion(x.question));
-  const hit = list.filter((x) => exact(x) === exact(f));
-  return hit.length ? hit : list.filter((x) => bare(x) === bare(f));
+// The name of a question, and the name without what can change while a form is filled: a site can take the required mark away once a box is
+// filled ("Company *", then "Company"), and the scan then numbers questions of the same name anew ("Company * (2 of 2)", then "Company *").
+const plainQuestion = (q) =>
+    String(q ?? '')
+      .trim()
+      .replace(/\s+/g, ' ')
+      .toLowerCase(),
+  unnumbered = (q) => plainQuestion(q).replace(/ \(\d+ of \d+\)$/, ''),
+  unmarked = (q) => plainQuestion(q).replace(/^\*\s*|\s*\*(?=$| \(\d+ of \d+\)$)/g, ''),
+  coreQuestion = (q) => unmarked(unnumbered(q));
+// Pairs the questions of two scans of a form, each of them once (Map: now → before). What is left of the new scan are new questions. A box
+// that is empty now is not the one that was filled before, as long as another one can be; and a question without the mark it had is the same
+// one only when it is filled: the optional, empty "Company" of the next step is not the "Company *" of this one.
+function pairQuestions(now, before) {
+  const pairs = new Map(),
+    left = [...before];
+  const pass = (name, may) => {
+    for (const f of now) {
+      if (pairs.has(f)) continue;
+      const k = left.findIndex((o) => o.type === f.type && name(o.question) === name(f.question) && may(f, o));
+      if (k >= 0) pairs.set(f, left.splice(k, 1)[0]);
+    }
+  };
+  pass(plainQuestion, (f, o) => f.existing || !o.existing);
+  pass(unnumbered, (f, o) => f.existing || !o.existing);
+  pass(coreQuestion, (f, o) => f.existing && (o.existing || coreQuestion(o.question) !== unnumbered(o.question)));
+  pass(plainQuestion, () => true);
+  return pairs;
+}
+// A pair that cannot be mixed up: no other question of either scan has that name.
+const onlyPair = (f, now, o, before) =>
+  [plainQuestion, unmarked].some((name) => {
+    const alone = (x, list) => list.filter((y) => y.type === x.type && name(y.question) === name(x.question)).length === 1;
+    return name(f.question) === name(o.question) && alone(f, now) && alone(o, before);
+  });
+// The question of a card in a new scan, when it is certain which one it is.
+const foundAgain = (o, now, before) => {
+  const f = [...pairQuestions(now, before)].find((x) => x[1] === o)?.[0];
+  return f && onlyPair(f, now, o, before) ? f : null;
 };
-// The fields of a scan that the earlier list did not have. The same name with the same mark is paired first, so a new "Name" beside
-// "Name *" is the new one.
 const newQuestions = (now, before) => {
-  const left = [...before];
-  const unpaired = (list, key) =>
-    list.filter((f) => {
-      const k = left.findIndex((x) => key(x) === key(f));
-      if (k >= 0) left.splice(k, 1);
-      return k < 0;
-    });
-  return unpaired(
-    unpaired(now, (x) => x.type + '|' + String(x.question).trim().toLowerCase()),
-    questionKey,
-  );
+  const pairs = pairQuestions(now, before);
+  return now.filter((f) => !pairs.has(f));
 };
 // The scanned form is still the one in the tab: same URL, or the site only rewrote its URL (for example Workable adds ?autofill after a resume import) and the page still holds the same questions.
 // Field ids cannot be used for this: every fill rescans the page and gives the fields new ids.
@@ -651,9 +786,7 @@ async function samePage(t) {
     r = await run(t, scanPage, [true], target.frameId);
   } catch {}
   if (!r?.fields?.length) return false;
-  const now = new Set(r.fields.map(questionKey)),
-    hit = fields.filter((f) => now.has(questionKey(f))).length;
-  if (hit * 2 < fields.length) return false;
+  if (pairQuestions(r.fields, fields).size * 2 < fields.length) return false;
   if (!target.frameId) target.frameUrl = r.url;
   target.url = t.url;
   return true;
@@ -931,6 +1064,8 @@ function snapshotForm(secrets = [], picked = []) {
   const VALUES =
     '[data-applypilot-dropdown],[role=combobox]:not(input):not(select),[aria-haspopup=listbox]:not(input),[class*=single-value],[class*=singleValue],[class*=multi-value],[class*=multiValue],[class*=MultiValue],[class*=selection-item],[class*=selection__rendered],[class*=selection__choice],[class*=chosen-single],[class*=search-choice],[class*=choices__item],[class*=ts-control],[class*=p-dropdown-label],[class*=p-select-label],[class*=p-multiselect-label],[class*=ng-value],[class*=vs__selected],[class*=select-value],[class*=Select-value],[class*=MuiChip-label],[class*=mdc-chip],[data-slot*=chip],[class*=Pill-label],[class*=tag__label],[class*=multiselect__tag],[class*=token-label],[class*=chip-label],[class*=chip-text],[class*=chip__text],[class*=chip__content],[class*=Tag__primaryText]';
   // Any other small box with a cross that removes it ("Python ×"). The name of an attached file stays: it tells how the site shows one.
+  // Known file types only: "ASP.NET" is a skill.
+  const FILE = /\.(?:pdf|docx?|rtf|txt|odt|pages|md|jpe?g|png|gif|webp|zip|xlsx?|pptx?|csv|html?)\b/i;
   const removable = (o) =>
     !o.matches('label,legend,button,[role=button]') &&
     [...o.children].some(
@@ -941,7 +1076,7 @@ function snapshotForm(secrets = [], picked = []) {
     ) &&
     !o.querySelector('label,legend,h1,h2,h3,h4,h5,h6,[role=heading],input:not([type=hidden]),select,textarea') &&
     plain(o.textContent).length <= 160 &&
-    !/\.[a-z]{3,4}\b/i.test(o.textContent);
+    !FILE.test(o.textContent);
   // A popup button under a label of its own can be a dropdown too, unless it says what it does ("Upload file").
   const popupField = (o) =>
     o.matches('button[aria-haspopup],[role=button][aria-haspopup]') &&
@@ -981,6 +1116,8 @@ function snapshotForm(secrets = [], picked = []) {
     for (const { name, value } of [...c.attributes]) {
       if (/^aria-(?:checked|selected|pressed)$/.test(name)) c.setAttribute(name, 'false');
       else if (/^data-(?:checked|selected|pressed)$/.test(name) && value !== 'false') c.removeAttribute(name);
+      // <sl-radio checked>, <sl-option selected>
+      else if (/^(?:checked|selected)$/.test(name) && o.localName.includes('-')) c.removeAttribute(name);
       else if (/^data-(?:.*-)?state$/.test(name))
         c.setAttribute(name, value.replace(/\b(?:checked|selected|indeterminate)\b/g, 'unchecked').replace(/\bon\b/g, 'off'));
     }
@@ -1025,16 +1162,25 @@ function snapshotForm(secrets = [], picked = []) {
   const chips = new Map();
   for (const e of allOf(src)) {
     const v = plain(e.getAttribute('aria-label')?.match(REMOVES)?.[2]).toLowerCase();
-    if (!v || /\.[a-z]{3,4}\b/i.test(v)) continue;
+    if (!v || FILE.test(v)) continue;
     let a = e.parentElement;
     for (let d = 0; a && d < 4 && !plain(a.textContent).toLowerCase().includes(v); d++) a = a.parentElement;
     if (a && plain(a.textContent).toLowerCase().includes(v))
       for (const x of [a, ...allOf(a)]) chips.set(x, (chips.get(x) || new Set()).add(v));
   }
-  // Attributes of a site's own components that repeat the value of a box ("lt-prop-value").
+  // Attributes of a site's own components that repeat the value of a box ("lt-prop-value"), and the value of a component that is a box
+  // itself (<sl-input value="…">). What a component offers to choose stays (<sl-option value="…">).
+  const OFFERS = /-(?:radio|checkbox|option|item|tab|chip|button|switch)$/;
   const holds = (o, name, value) => {
     const v = plain(value).toLowerCase();
     if (chips.get(o)?.has(v)) return true;
+    if (
+      v &&
+      /^(?:(?:model|current|initial|default|selected)[-_]?)?value$/.test(name) &&
+      o.localName.includes('-') &&
+      !OFFERS.test(o.localName)
+    )
+      return known.has(v) || !prompt(value, true);
     if (!/^(?!data-|aria-)[a-z][\w:-]*[-_:](?:value|title|text)$/.test(name) || !v) return false;
     return (
       known.has(v) || (/value$/.test(name) && !prompt(value, true) && !/^(?:true|false|null|undefined|\d{1,3}|[a-z_]{1,12})$/.test(value))
@@ -1082,7 +1228,7 @@ function snapshotForm(secrets = [], picked = []) {
         const row = !!o.closest('option,[role=option],[role=listbox]');
         for (const at of [...c.attributes]) {
           const n = at.name.toLowerCase();
-          if (n === 'aria-label' && REMOVES.test(at.value) && !/\.[a-z]{3,4}\b/i.test(at.value)) {
+          if (n === 'aria-label' && REMOVES.test(at.value) && !FILE.test(at.value)) {
             c.setAttribute(at.name, at.value.replace(REMOVES, '$1[redacted]'));
             continue;
           }
@@ -1246,17 +1392,26 @@ $('grant').onclick = guard(async () => {
 // run(t, scanPage, [true], ...) is the quick scan: it says which questions are there and opens no dropdown.
 async function pageAgent(mode, ...agentArgs) {
   const pause = (ms) => new Promise((r) => setTimeout(r, ms));
-  // The text box of a site's own CAPTCHA: it says so itself, or it stands alone with the picture. reCAPTCHA and hCaptcha have no text box.
+  // The text box of a site's own CAPTCHA: it says so itself, or it stands alone with the picture. reCAPTCHA and hCaptcha have no text box
+  // ("g-recaptcha", "invisibleRecaptcha"; "mathcaptcha-795" and "secureCaptcha" are a site's own).
   const captchaBox = (el) => {
-    const own = /(?<!re|h)captcha/i;
+    const own = (...names) =>
+      /captcha/.test(
+        names
+          .map((x) => String(x || '').slice(0, 300))
+          .join(' ')
+          .replace(/([a-z])([A-Z])/g, '$1 $2')
+          .toLowerCase()
+          .replace(/(?<![a-z])(?:g|no)?(?:re|h)[ _-]?captcha/g, ''),
+      );
     if (!el.matches('input') || !['text', 'search', 'number', 'tel'].includes(el.type) || el.getAttribute('role') === 'combobox')
       return false;
-    if (own.test([el.id, el.name, el.placeholder, el.getAttribute('aria-label')].join(' '))) return true;
+    if (own(el.id, el.name, el.placeholder, el.getAttribute('aria-label'))) return true;
     for (let b = el.parentElement, d = 0; b && d < 4 && !b.matches('form,main,body'); b = b.parentElement, d++) {
       if (b.querySelectorAll('input:not([type=hidden]),select,textarea').length > 1) return false;
       if (
-        [...b.querySelectorAll('img,canvas')].some((x) =>
-          own.test([x.id, x.getAttribute('class'), x.getAttribute('alt'), x.getAttribute('src')].join(' ')),
+        [...b.querySelectorAll('img,canvas,svg')].some((x) =>
+          own(x.id, x.getAttribute('class'), x.getAttribute('alt'), x.getAttribute('src')),
         )
       )
         return true;
@@ -1910,10 +2065,41 @@ async function pageAgent(mode, ...agentArgs) {
         for (const at of a.attributes)
           if (/^(?:label|aria-label|.+-label)$/.test(at.name)) {
             const t = ok(at.value);
-            if (t) return t;
+            if (t) return asShown(a, t);
           }
       }
       return '';
+    };
+    // The name of a web component as its label on the page has it, with the required mark: label="City" and "City *" above it.
+    const asShown = (c, name) => {
+      const flat = (t) =>
+          String(t || '')
+            .replace(/\s+/g, ' ')
+            .trim(),
+        bare = (t) =>
+          flat(t)
+            .replace(/^\*\s*|\s*\*$/g, '')
+            .toLowerCase();
+      for (let a = c, d = 0; a && d < 6 && a !== document.body && a.tagName !== 'FORM'; a = a.parentElement, d++) {
+        const same = new Set(
+          [...a.querySelectorAll('label,legend,[class*=label i]')]
+            .filter((l) => l.getClientRects().length && bare(l.innerText) === bare(name))
+            .map((l) => flat(l.innerText)),
+        );
+        // "Company *" and "Company" side by side: which of them it is cannot be told.
+        if (same.size) return same.size === 1 ? [...same][0] : name;
+      }
+      return name;
+    };
+    // What a control shows is no label of the box beside it: the answer chosen in a dropdown ("Mr." in <span class="dropdownLabel">), the text
+    // of a button ("+63"), a chosen chip. Otherwise the name of a question would change with the answer to another one.
+    const DROPDOWNS = '[role=combobox],[role=listbox],[role=option],[aria-haspopup=listbox]';
+    const chosenChip = (e) =>
+      !e.matches('label,legend,h1,h2,h3,h4,h5,h6,[role=heading]') &&
+      /(?:^|[\s_-])(?:chips?|pill|token|tag)(?:$|[\s_-])/i.test(String(e.getAttribute('class') || '').replace(/([a-z])([A-Z])/g, '$1 $2'));
+    const shownByControl = (l, x) => {
+      const c = l.closest(x.type === 'file' ? DROPDOWNS : DROPDOWNS + ',button,[role=button],[role=tab],[role=switch]');
+      return (!!c && (c === x || !c.contains(x))) || chosenChip(l);
     };
     const enhanced = new Map();
     for (const sel of document.querySelectorAll('select')) {
@@ -2635,13 +2821,22 @@ async function pageAgent(mode, ...agentArgs) {
             /^\(?\s*\.?(?:pdf|docx?|rtf|txt|odt)\b/i.test(String(t || '').trim()) ||
             (/[\p{L}\p{N})_-](?:\.{1,3}|…)(?:pdf|docx?|rtf|odt|txt|pages)/iu.test(String(t || '')) &&
               !/^[^.…]{0,60}\((?:[^)]*)\)\s*\*?$/.test(String(t || '').trim()))));
+      // What stands before a box is a control or its answer, not a text that names the box: a dropdown, a chip, a button in the same line.
+      const besideBox = (p, x) => {
+        if (p.matches(DROPDOWNS) || p.querySelector(DROPDOWNS) || [p, ...p.querySelectorAll('[class*=label i]')].some(chosenChip))
+          return true;
+        if (x.type === 'file' || !p.matches('button,[role=button]')) return false;
+        const [b, r] = [p.getBoundingClientRect(), x.getBoundingClientRect()];
+        return b.top < r.bottom && r.top < b.bottom && (b.right <= r.left + 1 || b.left >= r.right - 1);
+      };
       const nearLabel = (x) => {
         // The search box inside a select's own widget (Select2 and similar) is part of the same field, not a second one.
         const own = x.tagName === 'SELECT' ? enhanced.get(x) : null;
         // Help text just before the box ("Please choose the country you will spend…") is kept only as a last choice: the field's own
         // label often sits one level higher (Ashby: <label for> pointing at an id the box does not have, then the help text, then the box).
         const helpText = (e) => helpLine(e) || (e.id && (x.getAttribute('aria-describedby') || '').split(/\s+/).includes(e.id));
-        let help = '';
+        let help = '',
+          shown = '';
         for (let a = x.parentElement, depth = 0; a && depth < 6; a = a.parentElement, depth++) {
           if (
             [
@@ -2651,7 +2846,8 @@ async function pageAgent(mode, ...agentArgs) {
             ].filter((y) => !own?.contains(y)).length > 1
           )
             break;
-          const l = a.querySelector('label,legend,[class*=label],[class*=Label],h1,h2,h3,h4,h5,h6,[role=heading]');
+          const near = [...a.querySelectorAll('label,legend,[class*=label],[class*=Label],h1,h2,h3,h4,h5,h6,[role=heading]')],
+            l = near.find((e) => !shownByControl(e, x));
           // Text made only of invisible characters (a zero-width space inside a decorative legend) is not a label.
           const seen = (t) => (t || '').replace(/[\u200B-\u200D\u2060\uFEFF]/g, '').trim();
           const text = seen(l?.innerText);
@@ -2663,17 +2859,21 @@ async function pageAgent(mode, ...agentArgs) {
             prev.length < 500 &&
             !genericUpload(prev, x) &&
             a.previousElementSibling.getClientRects().length &&
-            !a.previousElementSibling.querySelector('input,textarea,select,button')
+            !a.previousElementSibling.querySelector('input,textarea,select,button') &&
+            !besideBox(a.previousElementSibling, x)
           ) {
             if (!helpText(a.previousElementSibling)) return prev;
             help ||= prev;
           }
+          // Only when nothing else names the box.
+          const other = seen(near[0]?.innerText);
+          if (!l && other && other.length < 500 && !genericUpload(other, x)) shown ||= other;
         }
-        return help;
+        return help || shown;
       };
       const hostLabel = (x) => {
         const h = componentLabel(x, (t) => genericUpload(t, x));
-        if (!h) return '';
+        if (!h || /\*$/.test(h)) return h;
         const n = String(nearLabel(x) || '')
           .replace(/\s+/g, ' ')
           .trim();
@@ -2714,7 +2914,7 @@ async function pageAgent(mode, ...agentArgs) {
       const prevText = (x) => {
         for (let p = x.previousElementSibling, k = 0; p && k < 4; p = p.previousElementSibling, k++) {
           const fields = 'input:not([type=hidden]),select,textarea,button';
-          if (p.matches(fields) || p.querySelector(fields)) return '';
+          if (p.matches(fields) || p.querySelector(fields) || besideBox(p, x)) return '';
           if (!p.getClientRects().length) continue;
           const t = String(p.innerText || '')
             .replace(/\s+/g, ' ')
@@ -3208,7 +3408,7 @@ async function pageAgent(mode, ...agentArgs) {
         );
       const labelNear = (a, e, shown) => {
         for (const l of a.parentElement?.querySelectorAll('label,legend,[class*=label i]') || []) {
-          if (e.contains(l) || !l.getClientRects().length) continue;
+          if (e.contains(l) || !l.getClientRects().length || shownByControl(l, e)) continue;
           // A label around the dropdown: its own words, without the value or prompt the dropdown shows.
           const t = l.contains(e) && shown ? clean(words(l).replace(shown, ' ')) : words(l);
           // The label of another field that stands before this one is not this one's.
@@ -3869,6 +4069,14 @@ async function pageAgent(mode, ...agentArgs) {
       f.existingValue = JSON.stringify(opts.flatMap((o, i) => (o.selected ? [String(i)] : [])));
       f.manual = true;
     }
+    // The box of each card, for fillPage: its label can change while the form is filled. The scans during a fill leave this as it is.
+    if (!quick)
+      globalThis.__applypilotBoxes = new Map(
+        out.map((f) => {
+          const box = document.querySelector('[data-applypilot="' + f.id + '-0"]');
+          return [f.id, { box, question: f.question }];
+        }),
+      );
     return { url: location.href, fields: out };
   }
   async function fillPage(items, url) {
@@ -4415,44 +4623,62 @@ async function pageAgent(mode, ...agentArgs) {
         (e.tagName === 'SELECT' && !!e.parentElement?.getClientRects().length) ||
         (['checkbox', 'radio'].includes(e.type) && Array.from(e.labels || []).some((l) => l.getClientRects().length)));
     let refreshed = null;
-    const signature = (f, name) =>
-      JSON.stringify([name(f.question), f.type, (f.options || []).map((o) => [norm(o.label), String(o.value)])]);
-    // Some sites take the required mark away once a box is filled ("First Name *", then "First Name"): when the exact name does not find
-    // the field, the mark is left out. A field that another item asks for by its exact name is never taken instead.
-    const unmarked = (q) => norm(q).replace(/^\*\s*|\s*\*$/g, '');
-    const asked = (a, by) => {
-      const enough = (list) => (a.recoverable ? list.length > 0 : list.length === a.of),
-        exact = by(norm);
-      if (enough(exact)) return exact;
-      const near = by(unmarked).filter(
-        (f) => norm(f.question) === norm(a.question) || !items.some((o) => o.type === f.type && norm(o.question) === norm(f.question)),
-      );
-      return enough(near) ? near : exact;
+    // A site can take the required mark of a question away while the form is filled, and the scan then numbers questions of the same name anew
+    // ("Company * (2 of 2)", then "Company *"). core: the question without both.
+    const unnumbered = (q) => norm(q).replace(/ \(\d+ of \d+\)$/, ''),
+      core = (q) => unnumbered(q).replace(/^\*\s*|\s*\*$/g, '');
+    // The options are still the ones the answer was chosen from. A dropdown is filled by the text of its answer, so its list may have grown;
+    // and the scans during a fill open no dropdown (that would put other lists on the page just before one is chosen from), so its list may
+    // be missing. Anything else is filled by position.
+    const fits = (a, f) => {
+      const [x, y] = [f, a].map((v) => (v.options || []).map((o) => norm(o.label)));
+      return ['combobox', 'select-one'].includes(a.type)
+        ? !x.length || !y.length || x.every((l) => y.includes(l)) || y.every((l) => x.includes(l))
+        : JSON.stringify(x) === JSON.stringify(y);
     };
-    const sameField = (a) => asked(a, (name) => refreshed.filter((f) => signature(f, name) === signature(a, name)));
+    // Most of the scanned questions still stand on their own boxes, word for word: the site shows the same form.
+    const cards = [...(globalThis.__applypilotBoxes?.values() || [])].filter((c) => c.box);
+    const sameForm = () =>
+      cards.filter((c) => {
+        const f = c.box.isConnected && refreshed.find((x) => x.id + '-0' === c.box.getAttribute('data-applypilot'));
+        return f && core(f.question) === core(c.question) && (f.existing || unnumbered(f.question) === unnumbered(c.question));
+      }).length *
+        2 >
+      cards.length;
+    // The field that asks what the item asks. First the box the panel's scan found, if it is still there and asks the same: with the same
+    // mark (its number may have changed), or filled, or renamed during this run (seen), or in a form that is otherwise unchanged. Else by its
+    // exact name. A question that lost its mark is accepted only when it is filled and no other question has that name (twin): an empty
+    // "First Name" beside or after "First Name *" is another question.
+    const pick = (a) => {
+      const own = a.box?.isConnected && refreshed.find((f) => f.id + '-0' === a.box.getAttribute('data-applypilot'));
+      if (
+        own &&
+        own.type === a.type &&
+        core(own.question) === core(a.question) &&
+        fits(a, own) &&
+        (a.seen || own.existing || unnumbered(own.question) === unnumbered(a.question) || sameForm())
+      )
+        return { field: own };
+      const kind = refreshed.filter((f) => f.type === a.type),
+        exact = kind.filter((f) => norm(f.question) === norm(a.question)),
+        lost = (f) => f.existing && core(f.question) === unnumbered(f.question) && core(f.question) === core(a.question);
+      const list = (exact.length || a.twin || core(a.question) === unnumbered(a.question) ? exact : kind.filter(lost)).filter((f) =>
+        fits(a, f),
+      );
+      return a.recoverable
+        ? { field: list.length === 1 ? list[0] : null, many: list.length > 1 }
+        : { field: (a.of > 1 && list.length === a.of && list[a.nth]) || null };
+    };
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-    // The fields the last scan found for this item: the same question, type and options. The scans during a fill open no dropdown (that
-    // would put other lists on the page just before one is chosen from), so options that were read by opening one are missing there:
-    // the question and type then decide, as long as the options do not say otherwise.
-    const sameAs = (a) => {
-      const exact = sameField(a);
-      if (exact.length) return exact;
-      const labels = (f) => (f.options || []).map((o) => norm(o.label));
-      return asked(a, (name) =>
-        refreshed.filter((f) => {
-          if (f.type !== a.type || name(f.question) !== name(a.question)) return false;
-          const x = labels(f),
-            y = labels(a);
-          return !x.length || !y.length || x.every((l) => y.includes(l)) || y.every((l) => x.includes(l));
-        }),
-      );
-    };
+    for (const a of items) a.box = globalThis.__applypilotBoxes?.get(a.id)?.box;
     const refresh = async () => {
       refreshed = (await scanPage(true)).fields;
       for (const a of items) {
-        const m = sameAs(a);
-        if (a.recoverable && m.length === 1) a.id = m[0].id;
-        else if (!a.recoverable && a.of > 1 && m.length === a.of && m[a.nth]) a.id = m[a.nth].id;
+        a.found = pick(a);
+        if (!a.found.field) continue;
+        a.id = a.found.field.id;
+        a.box = locate(a.id)[0];
+        a.seen = true;
       }
     };
     const settle = async (upload = false) => {
@@ -5202,12 +5428,16 @@ async function pageAgent(mode, ...agentArgs) {
         if (e.value !== '' && Number(e.value) === Number(n)) return 'Filled';
         a.value = n;
       }
+      // A box for a web address refuses one without "https://" ("linkedin.com/in/jane").
+      if (e.tagName === 'INPUT' && e.type === 'url' && /^(?:[\w-]+\.)+[a-z]{2,}(?:[/?#:]\S*)?$/i.test(a.value.trim()))
+        a.value = 'https://' + a.value.trim();
+      const accepted = () => (!e.validity || e.validity.valid ? 'Filled' : 'Check validation');
       if (
         e.tagName === 'SELECT'
           ? validOption(e.selectedOptions[0]) && optionKey(e.selectedOptions[0]) === a.value
           : (e.isContentEditable ? e.textContent : e.value) === a.value
       )
-        return 'Filled';
+        return accepted();
       if (telLike(e) && e.value && phoneSame(e, a.value)) {
         const p = await phoneFix(e, a.value);
         return p || 'Filled';
@@ -5284,9 +5514,8 @@ async function pageAgent(mode, ...agentArgs) {
       return e &&
         (e.tagName === 'SELECT'
           ? validOption(e.selectedOptions[0]) && optionKey(e.selectedOptions[0]) === a.value
-          : (e.isContentEditable ? e.textContent : e.value) === a.value) &&
-        (!e.validity || e.validity.valid)
-        ? 'Filled'
+          : (e.isContentEditable ? e.textContent : e.value) === a.value)
+        ? accepted()
         : 'Check validation';
     }
     for (const a of items) {
@@ -5320,36 +5549,13 @@ async function pageAgent(mode, ...agentArgs) {
                 els[0]?.tagName !== 'SELECT' &&
                 els.length !== a.options.length)
             ) {
-              refreshed = (await scanPage(true)).fields;
-              // A dropdown is filled by the text of its answer. Anything else is filled by position, so its options must be the same ones.
-              const found = (x) => (x.type === 'combobox' ? sameAs(x) : sameField(x));
-              const matches = found(a);
-              // A repeated field (the same name in every work-experience block) is found again by its position among its twins, as long as their number is unchanged.
-              const match = a.recoverable
-                ? matches.length === 1
-                  ? matches[0]
-                  : null
-                : a.of > 1 && matches.length === a.of
-                  ? matches[a.nth]
-                  : null;
+              await refresh();
+              const { field: match, many } = a.found;
               if (!match)
-                return !a.recoverable
-                  ? 'Field identity ambiguous; rescan'
-                  : matches.length
-                    ? 'Ambiguous field; rescan'
-                    : 'Unable to locate field';
-              if (match.existing && match.existingValue === a.value) return 'Filled';
+                return !a.recoverable ? 'Field identity ambiguous; rescan' : many ? 'Ambiguous field; rescan' : 'Unable to locate field';
+              if (match.existing && match.existingValue === a.value && locate(a.id)[0]?.validity?.valid !== false) return 'Filled';
               if (match.manual && !a.manual) return 'Field now requires manual review';
-              a.id = match.id;
               els = locate(a.id);
-              // Refresh identifiers for remaining approved items only when identity is unique.
-              for (const next of items) {
-                if (next === a) continue;
-                const candidates = found(next);
-                if (next.recoverable && candidates.length === 1) next.id = candidates[0].id;
-                else if (!next.recoverable && next.of > 1 && candidates.length === next.of && candidates[next.nth])
-                  next.id = candidates[next.nth].id;
-              }
             }
             let e = first();
             if (a.type === 'file') return await fillFile(a, e, els);
@@ -6181,8 +6387,12 @@ async function modelRequest(messages, config, model, signal, opts = {}) {
               'no reason given by the provider',
           )
             .replaceAll(key, '[redacted]')
-            // NVIDIA names the user's account here; the message goes to cards, the status line and reports.
-            .replace(/not found for account\s+['"]?[\w-]+['"]?/i, 'the provider does not offer this model to your account now')
+            // NVIDIA names the user's account here ("Function '767b…': Not found for account '…'"); the message goes to cards, the
+            // status line and reports.
+            .replace(
+              /(?:function\s+['"]?[\w-]+['"]?\s*:\s*)?not found for account\s+[^\s|]+/i,
+              'the provider does not offer this model to your account now',
+            )
             .slice(0, 250),
       );
       e.httpStatus = r.status;
@@ -6277,7 +6487,10 @@ async function modelRequest(messages, config, model, signal, opts = {}) {
       const fault = [j.error, j.choices?.[0]?.error].find((x) => x && typeof x === 'object') || {};
       const why = String(fault.message || (typeof j.error === 'string' ? j.error : '') || '')
         .replaceAll(key, '[redacted]')
-        .replace(/not found for account\s+['"]?[\w-]+['"]?/i, 'the provider does not offer this model to your account now')
+        .replace(
+          /(?:function\s+['"]?[\w-]+['"]?\s*:\s*)?not found for account\s+[^\s|]+/i,
+          'the provider does not offer this model to your account now',
+        )
         .replace(/\s+/g, ' ')
         .trim()
         .slice(0, 200);
@@ -6503,6 +6716,7 @@ async function ai(messages, settings, signal, options = {}) {
       }
       // Waiting does not bring a model that is not offered: no rest, so the next click says the reason again instead of "cooling down".
       if (!gone || freeOnly) modelCooldown.set(scope + '|' + model, Date.now() + 45000);
+      if (gone && freeOnly) modelCooldown.set(scope + '|' + model + '|gone', Date.now() + 45000);
       if (e.httpStatus === 429) modelCooldown.set(scope + '|' + model + '|429', Date.now() + 45000);
       if (preferredModels.get(scope) === model) preferredModels.delete(scope);
       status(incompatible ? 'Incompatible model skipped; checking alternative…' : 'Provider unavailable; checking alternative model…');
@@ -6532,7 +6746,19 @@ async function ai(messages, settings, signal, options = {}) {
       modelCooldown.set(scope + '|' + neverStarted, Date.now() + 45000);
     }
   }
-  const failure = Error(errors.join(' | ') || 'Models cooling down; retry in about 45 seconds or change settings.');
+  // A model that was not asked because it rests after another failure (too many requests, a timeout) can answer later.
+  const resting = candidates.find(
+    (id) =>
+      !attempted.has(id) &&
+      !incompatibleModels.has(config.url.href + '|' + id) &&
+      (modelCooldown.get(scope + '|' + id) || 0) > Date.now() &&
+      !((modelCooldown.get(scope + '|' + id + '|gone') || 0) > Date.now()),
+  );
+  const failure = Error(
+    errors.length
+      ? errors.join(' | ') + (resting ? ' | ' + resting + ': resting after an earlier failure' : '')
+      : 'Models cooling down; retry in about 45 seconds or change settings.',
+  );
   // Short form for a card note: how many tries, and each different reason once.
   if (errors.length) {
     const reasons = new Map();
@@ -6550,8 +6776,8 @@ async function ai(messages, settings, signal, options = {}) {
       [...reasons].map(([why, n]) => n + '× ' + why).join('; ');
   }
   failure.providerUnavailable = true;
-  // Every model that was tried does not exist for this account: waiting does not help.
-  failure.missing = errors.length > 0 && missing;
+  // Every model that was tried does not exist for this account, and no other one is only resting: waiting does not help.
+  failure.missing = errors.length > 0 && missing && !resting;
   failure.httpStatus = last?.httpStatus;
   throw failure;
 }
@@ -6744,17 +6970,21 @@ $('clearall').onclick = guard(async () => {
   await clearApplication();
   status('All application data cleared. Ready for a new job.');
 });
-async function clearApplication() {
-  await chrome.storage.local.remove('jd');
-  await setJdTitle('');
-  await clearTailorSession();
-  $('jd').value = '';
+// nextJob: the panel already holds the job description of the next application, which stays with what was written for it.
+async function clearApplication(nextJob = false) {
+  if (!nextJob) {
+    await chrome.storage.local.remove('jd');
+    await setJdTitle('');
+    $('jd').value = '';
+    $('jobPrompt').value = '';
+  }
+  if (!nextJob || tailored?.jd !== $('jd').value) await clearTailorSession();
   fields = [];
   answers = [];
   changes.clear();
   target = null;
+  pendingSubmit = lastSubmit = null;
   questionPrompts.clear();
-  $('jobPrompt').value = '';
   $('submitanyway').hidden = true;
   appliedResume = '';
   render();
@@ -6854,66 +7084,76 @@ if ($('submittedClear'))
     showSubmitted();
     status('Submitted applications list cleared.');
   });
+// A line of the status and of the submitted list that says which application is meant.
+const submittedLines = (x) =>
+  '\nJob title: ' +
+  (x.title || 'not known') +
+  '\nJob description URL: ' +
+  (x.url || 'not known') +
+  '\nResume: ' +
+  (x.resume || 'no resume file was attached by ApplyPilot');
 // The website confirmed the submission: the application is recorded and its data is cleared for the next job.
-async function submitDone(done, t, formUrl) {
-  // The record of this application is read before its data is cleared.
-  const item = submittedItem({
-    jd: $('jd').value,
-    formUrl: formUrl || t.url,
-    resume: recordedResume(),
-    // The heading of the job posting is the job title; the title the model wrote on the resume is only the fallback.
-    title: jdTitle || tailored?.title,
-    pageTitle: t.title,
-  });
-  await clearApplication();
+// `click`: the application as it was when Submit was clicked. The panel can hold the job description of the next one by now.
+async function submitDone(done, click) {
+  const { item, jd } = click,
+    next = $('jd').value !== jd && !!$('jd').value.trim();
+  await clearApplication(next);
   submitted = [item, ...submitted.filter((x) => !(x.unconfirmed && x.url === item.url))].slice(0, 200);
   await chrome.storage.local.set({ submitted });
   showSubmitted();
   $('submitanyway').hidden = true;
-  status(
+  statusQuoting(
     'Submitted successfully: the website shows "' +
       done.confirmation +
-      '". Job description, answers and approvals were cleared automatically. Ready for a new job.' +
-      '\nJob title: ' +
-      (item.title || 'not known') +
-      '\nJob description URL: ' +
-      (item.url || 'not known') +
-      '\nResume: ' +
-      (item.resume || 'no resume file was attached by ApplyPilot'),
+      '". ' +
+      (next
+        ? 'Its answers and approvals were cleared automatically. The job description you entered since then is kept.'
+        : 'Job description, answers and approvals were cleared automatically. Ready for a new job.') +
+      submittedLines(item),
+    [done.confirmation],
   );
 }
 // Submit was clicked and the website has not confirmed: the application is kept in the list, marked as not confirmed, so its
 // job description URL, resume and job title are not lost. A later confirmation replaces the row. Returns the lines for the status.
-async function noteUnconfirmed(t, formUrl) {
-  const item = {
-    ...submittedItem({
-      jd: $('jd').value,
-      formUrl: formUrl || t.url,
-      resume: recordedResume(),
-      title: jdTitle || tailored?.title,
-      pageTitle: t.title,
-    }),
-    unconfirmed: true,
-  };
-  submitted = [item, ...submitted.filter((x) => !(x.unconfirmed && x.url === item.url))].slice(0, 200);
+async function noteUnconfirmed(item) {
+  submitted = [{ ...item, unconfirmed: true }, ...submitted.filter((x) => !(x.unconfirmed && x.url === item.url))].slice(0, 200);
   await chrome.storage.local.set({ submitted });
   showSubmitted();
-  return (
-    '\nJob title: ' +
-    (item.title || 'not known') +
-    '\nJob description URL: ' +
-    (item.url || 'not known') +
-    '\nResume: ' +
-    (item.resume || 'no resume file was attached by ApplyPilot') +
-    '\nKept under Submitted applications as not confirmed.'
-  );
+  return submittedLines(item) + '\nKept under Submitted applications as not confirmed.';
 }
+// What a website said, for the log of a problem report: kept when it consists of everyday words of such messages, so that it can hold no
+// answer. In several languages: a report has to show with which words a site confirms.
+const SITE_WORDS = new Set(
+  (
+    "a about address after again all an and any application applications applying are as at attach back be been best browser by can captcha cannot check complete completed confirmation connection contact could correct correctly couldn’t couldn't doesn’t doesn't don’t don't email error errors expired failed field fields file files fill for form from get has have hear if in information interest invalid is it later let missing must network not now of ok on once or our out page please position problem process processed processing received recorded refresh reload required resume review reviewed robot role security sending sent server session shortly some something soon submission submit submitted submitting success successful successfully team thank thanks that the this time to too touch try unable unexpected until upload uploaded us valid verification verify was we we’ll we'll we’ve we've went were will with within wrong you your " +
+    'danke vielen dank für ihre ihren deine deinen bewerbung wir haben erhalten wurde wurden erfolgreich gesendet übermittelt abgeschickt eingegangen melden uns in kürze bald bei ihnen dir und werden sie so schnell wie möglich bitte alle pflichtfelder ausfüllen füllen aus fehler ' +
+    'merci pour votre ta candidature nous avons bien reçu reçue a été envoyée envoyé avec succès vous contacterons bientôt dans les plus brefs délais veuillez remplir tous champs obligatoires erreur ' +
+    'gracias por tu su solicitud candidatura postulación ha sido enviada recibida enviado recibido con éxito hemos nos pondremos en contacto contigo usted pronto correctamente ' +
+    'obrigado obrigada pela sua foi recebida enviado recebemos sucesso entraremos em contato contacto breve com você ' +
+    'grazie per la tua è stata inviata ricevuta successo ti contatteremo presto abbiamo ricevuto correttamente ' +
+    'bedankt voor je uw sollicitatie is ontvangen verzonden we nemen zo snel mogelijk met op hebben'
+  ).split(' '),
+);
+const siteWords = (text) => {
+  const words =
+    String(text)
+      .toLowerCase()
+      .match(/[\p{L}\p{N}'’]+/gu) || [];
+  return words.every((w) => SITE_WORDS.has(w)) ? text : '[message of the website, ' + words.length + ' words]';
+};
+// A status that quotes the website. The log, and with it a problem report, gets the quotes without anything personal in them.
+const statusQuoting = (message, quotes) =>
+  status(
+    message,
+    [...new Set(quotes.filter(Boolean))].sort((a, b) => b.length - a.length).reduce((m, q) => m.split(q).join(siteWords(q)), message),
+  );
 const SUBMIT_WATCH = 180000;
-// Keeps looking at the tab after an unconfirmed click. Any other action in the panel ends the watch.
+// Keeps looking at the tab after an unconfirmed click.
 function watchSubmit(p) {
-  pendingSubmit = p;
+  pendingSubmit = lastSubmit = p;
+  const turn = (p.turn = {});
   const tick = async () => {
-    if (pendingSubmit !== p) return;
+    if (pendingSubmit !== p || p.turn !== turn) return;
     if (Date.now() > p.until) return void (pendingSubmit = null);
     if (!busy) {
       const done = await p.check();
@@ -6921,7 +7161,7 @@ function watchSubmit(p) {
         pendingSubmit = null;
         busy = true;
         try {
-          await submitDone(done, p.t, p.formUrl);
+          await submitDone(done, p);
         } catch (e) {
           status(e.message);
         } finally {
@@ -6938,34 +7178,44 @@ function watchSubmit(p) {
 async function submitApplication(force) {
   const t = await tab();
   $('submitanyway').hidden = true;
-  // Submit pressed again while the earlier click is still being watched: the site may have confirmed in the meantime.
-  const earlier = lastPending;
+  // Submit pressed again: the website may have confirmed the earlier click on this form in the meantime, or said that it has the application.
+  const watched = lastPending,
+    earlier = lastSubmit;
   lastPending = null;
-  if (earlier && Date.now() <= earlier.until && t.id === earlier.t.id) {
+  if (earlier && t.id === earlier.t.id && (earlier.target === target || earlier.formUrl === target?.url)) {
     const done = await earlier.check();
-    if (done) return submitDone(done, earlier.t, earlier.formUrl);
-    // The website already says thank you, with the form still behind its message: a second click could apply twice.
-    const thanks = await earlier.check(true);
-    if (thanks) {
-      watchSubmit(earlier);
-      status(
-        'The website already shows "' +
-          thanks.confirmation +
-          '". Nothing was clicked again.\nClose that message on the website: the application is then recorded. If it was not sent, press the button on the website yourself.',
-      );
-      return;
-    }
-    // The form is gone but the website has not confirmed yet (it is still sending, or checking the browser): the watch goes on.
-    // Gone: another address or other questions, or the same address without a submit button any more.
-    const gone = !fields.length || !(await samePage(t)) || !(await run(t, submitPage, [false], target.frameId).catch(() => null))?.found;
-    if (gone) {
-      watchSubmit(earlier);
-      status(
-        'The form is no longer on the page and the website has not shown a confirmation yet. Nothing was clicked again.\nThis tab is still watched for ' +
-          Math.max(1, Math.ceil((earlier.until - Date.now()) / 60000)) +
-          ' more minute(s): when the website confirms, the application is recorded.',
-      );
-      return;
+    if (done) return submitDone(done, earlier);
+    if (earlier.thanks) {
+      // Its form is still there: another click could apply twice.
+      if (
+        !confirm(
+          'After the last click the website showed: "' +
+            earlier.thanks +
+            '"\n\nThe application may have been sent already, and submitting again could send it twice. Submit again anyway?',
+        )
+      ) {
+        earlier.until = Math.max(earlier.until, Date.now() + SUBMIT_WATCH);
+        watchSubmit(earlier);
+        statusQuoting(
+          'Nothing was clicked again. The website showed "' +
+            earlier.thanks +
+            '".\nClose that message on the website or leave this page: the application is then recorded.',
+          [earlier.thanks],
+        );
+        return;
+      }
+    } else if (watched === earlier) {
+      // The form is gone but the website has not confirmed yet (it is still sending, or checking the browser): the watch goes on.
+      // Gone: another address or other questions, or the same address without a submit button any more.
+      const gone = !fields.length || !(await samePage(t)) || !(await run(t, submitPage, [false], target.frameId).catch(() => null))?.found;
+      if (gone) {
+        status(
+          'The form is no longer on the page and the website has not shown a confirmation yet. Nothing was clicked again.\nThis tab is still watched for ' +
+            Math.max(1, Math.ceil((earlier.until - Date.now()) / 60000)) +
+            ' more minute(s): when the website confirms, the application is recorded.',
+        );
+        return;
+      }
     }
   }
   if (!fields.length || !(await samePage(t))) throw Error('Scan form first, then review the filled form before submitting.');
@@ -7012,7 +7262,7 @@ async function submitApplication(force) {
   ].filter(Boolean);
   if (warn.length && !force) {
     $('submitanyway').hidden = false;
-    if (open.length) jumpToAttention();
+    if (open.length) jumpToAttention(open);
     throw Error(
       'Submit blocked, could not continue. Nothing was clicked.\n' +
         warn.join('\n') +
@@ -7045,87 +7295,116 @@ async function submitApplication(force) {
       }
     }
   };
+  // The application as it is now: the panel can hold the next one when the website confirms.
+  const click = {
+    t,
+    target,
+    formUrl: target.url || t.url,
+    jd: $('jd').value,
+    item: submittedItem({
+      jd: $('jd').value,
+      formUrl: target.url || t.url,
+      resume: recordedResume(),
+      // The heading of the job posting is the job title; the title the model wrote on the resume is only the fallback.
+      title: jdTitle || tailored?.title,
+      pageTitle: t.title,
+    }),
+    until: Date.now() + SUBMIT_WATCH,
+    // The words with which the website thanked for the application, kept when it closes them again, the last messages it showed, and the
+    // last one that names a mistake.
+    thanks: '',
+    told: [],
+    error: '',
+  };
   const before = await look(true);
+  // What the website shows now, compared with what it showed before the click: wording that was already there is no confirmation, wording
+  // that is new or appears more often is. It is confirmed when the form is gone as well, or when the website emptied it.
+  let emptied = false;
+  const judge = (a) => {
+    if (!a || !before) return null;
+    if (a.said.length) click.told = a.said;
+    if (a.error) click.error = a.error;
+    const hits = a.snippets.filter(([k]) => a.phrases[k] > (before.phrases[k] || 0)),
+      hit = hits.find((x) => x[2]) || hits[0];
+    if (hit?.[2]) click.thanks = hit[1];
+    emptied = a.left > 0 && before.typed > 0 && !a.typed;
+    const words = hit?.[1] || click.thanks;
+    return words && (!a.left || (emptied && click.thanks)) ? { confirmation: words } : null;
+  };
+  click.check = async () =>
+    // Only the tab the form was in counts, and only while it is the one in view.
+    (await tab().catch(() => null))?.id === t.id ? judge(await look()) : null;
   let r = null,
-    thanks = '',
-    told = [];
+    done = null;
   try {
-    r = await run(t, submitPage, [true], target.frameId);
+    r = await run(t, submitPage, [true], frame);
   } catch {}
-  // Success is claimed only when the website itself shows a new confirmation message and the scanned form is gone.
-  // The site may need many seconds to send the form, so keep looking; a site error (invalid fields or a new message) shortens the wait.
-  let done = null;
-  // Wording that was already on the page before the click is not a confirmation; wording that is new, or appears more often, is.
-  const fresh = (a) => (a?.snippets || []).find(([k]) => (a.phrases[k] || 0) > (before.phrases?.[k] || 0));
-  if (before && !r?.disabled)
-    // Only what the click itself brought up (a new message, more fields marked) shortens the wait: fields that were already counted before the click say nothing about it.
-    for (let n = 0, max = r?.still && (r.invalid > (r.invalidBefore || 0) || r.alert) ? 3 : 14; n < max && !done; n++) {
-      const a = await look();
-      if (a?.said?.length) told = a.said;
-      const hit = a && fresh(a);
-      if (hit && !a.left) done = { ...a, confirmation: hit[1] };
-      else {
-        if (hit) thanks = hit[1];
-        if (n === 1 && max > 3) status('Clicked "' + info.label + '". Waiting for the website to confirm…');
-        await new Promise((x) => setTimeout(x, 1200));
-      }
-    }
-  if (done) return submitDone(done, t, target?.url);
-  if (!r?.clicked) {
-    status(
-      r?.disabled
-        ? 'The site\'s "' + info.label + '" button became disabled. Nothing was clicked.'
-        : 'Clicked "' +
-            info.label +
-            '". The page changed, so the result could not be read: check the website for the confirmation.' +
-            (await noteUnconfirmed(t, target?.url)),
-    );
+  if (r?.disabled) {
+    status('The site\'s "' + info.label + '" button became disabled. Nothing was clicked.');
     return;
   }
+  // The site may need many seconds to send the form, so keep looking. Only what the click itself brought up (a new message, more fields
+  // marked) shortens the wait: fields that were already counted before the click say nothing about it.
+  for (let n = 0, max = r?.still && (r.invalid > (r.invalidBefore || 0) || r.alert) ? 3 : 14; before && n < max; n++) {
+    done = judge(await look());
+    if (done) break;
+    if (n === 1 && max > 3) status('Clicked "' + info.label + '". Waiting for the website to confirm…');
+    await new Promise((x) => setTimeout(x, 1200));
+  }
+  if (done) return submitDone(done, click);
   // The state right after the click may be out of date by now (the site was still sending the form): look once more.
   let now = null;
   try {
     now = await run(t, submitPage, [false], frame);
   } catch {}
-  if (!now?.found) r = { ...r, still: false };
-  else r = { ...r, still: true, invalid: now.invalid };
   // A captcha or a slow site can confirm later than the wait above: the tab is watched for a few more minutes.
-  watchSubmit({
-    t,
-    formUrl: target?.url,
-    until: Date.now() + SUBMIT_WATCH,
-    // behind: also when the form is still on the page, behind the website's message.
-    check: async (behind = false) => {
-      // Only the tab the form was in counts, and only while it is the one in view.
-      if ((await tab().catch(() => null))?.id !== t.id) return null;
-      const a = await look();
-      const hit = a && (behind || !a.left) ? fresh(a) : null;
-      return hit ? { ...a, confirmation: hit[1] } : null;
-    },
-  });
+  click.until = Date.now() + SUBMIT_WATCH;
+  watchSubmit(click);
   const watching =
     '\nThis tab is watched for ' +
     SUBMIT_WATCH / 60000 +
     ' more minutes: when the website confirms, the application is recorded.' +
-    (await noteUnconfirmed(t, target?.url));
-  status(
-    (thanks && !r.invalid
-      ? 'Clicked "' +
-        r.label +
-        '". The website shows "' +
-        thanks +
-        '", and the form is still behind it. Do not submit again: close that message on the website, then the application is recorded.'
-      : r.still && (r.invalid || r.alert)
-        ? 'Clicked "' +
-          r.label +
-          '", but the website still shows the form' +
-          (r.invalid ? ' with ' + r.invalid + ' field(s) to fix' : '') +
-          (r.alert ? ' ("' + r.alert + '")' : '') +
-          '. Submission not confirmed: fix them on the website and submit again.'
-        : 'Clicked "' +
-          r.label +
-          '". Check the website for the confirmation message.' +
-          (told.length ? '\nThe website showed: ' + told.map((x) => '"' + x + '"').join(' · ') : '')) + watching,
+    (await noteUnconfirmed(click.item));
+  const { thanks, told, error } = click,
+    alert = r?.alert || '',
+    invalid = now?.found ? now.invalid : 0,
+    // The website names a mistake, marks more fields than before, or shows incomplete fields and says nothing at all. A page that was
+    // loaded anew (r is missing) with the form on it counts when it marks fields.
+    refused =
+      !!now?.found &&
+      (error ||
+        (!emptied && !thanks && (now.marked > (r?.clicked ? r.markedBefore : 0) || (r?.clicked && invalid && !alert && !told.length)))),
+    showed = told.length ? '\nThe website showed: ' + told.map((x) => '"' + x + '"').join(' · ') : '';
+  const clicked = 'Clicked "' + info.label + '"';
+  statusQuoting(
+    (!r?.clicked && !refused
+      ? clicked + '. The page changed, so the result could not be read: check the website for the confirmation.' + showed
+      : thanks && !error
+        ? clicked +
+          '. The website shows "' +
+          thanks +
+          '", and the form is still behind it. Do not submit again: close that message on the website or leave this page, then the application is recorded.'
+        : thanks
+          ? clicked +
+            '. The website shows "' +
+            thanks +
+            '", but also "' +
+            error +
+            '". Check there whether the application was sent before you submit again.'
+          : refused
+            ? clicked +
+              ', but the website still shows the form' +
+              (invalid ? ' with ' + invalid + ' field(s) to fix' : '') +
+              (error || alert || told.length ? ' ("' + (error || alert || told.at(-1)) + '")' : '') +
+              '. Submission not confirmed: ' +
+              (invalid ? 'fix them' : 'correct it') +
+              ' on the website and submit again.'
+            : emptied
+              ? clicked +
+                '. The website emptied the form. That usually means it was sent: look for a confirmation before you submit again.' +
+                showed
+              : clicked + '. Check the website for the confirmation message.' + showed) + watching,
+    [thanks, alert, error, ...told],
   );
 }
 $('submitapp').onclick = guard(() => submitApplication(false));
@@ -7148,95 +7427,101 @@ async function rescan(t) {
   answers = [];
   changes = new Map();
   questionPrompts.clear();
+  const pairs = pairQuestions(fields, old);
   if (same)
     fields.forEach((f, i) => {
-      const matches = sameQuestion(old, f, true),
-        back = matches.length === 1 ? sameQuestion(fields, matches[0], true) : [];
-      // Both ways: a new "Name" beside "Name *" does not take over the draft of "Name *".
-      if (back.length === 1 && back[0] === f) {
-        const j = old.indexOf(matches[0]);
-        answers[i] = drafts[j] || {};
-        if (marks.has(j)) changes.set(i, marks.get(j));
-        if (prompts.has(old[j].id)) questionPrompts.set(f.id, prompts.get(old[j].id));
-      }
+      const o = pairs.get(f);
+      if (!o || isCaptcha(f) || !onlyPair(f, fields, o, old) || JSON.stringify(f.options) !== JSON.stringify(o.options)) return;
+      const j = old.indexOf(o);
+      answers[i] = drafts[j] || {};
+      if (marks.has(j)) changes.set(i, marks.get(j));
+      if (prompts.has(o.id)) questionPrompts.set(f.id, prompts.get(o.id));
     });
+  // What was typed for a CAPTCHA belongs to one picture only: its card starts empty.
+  fields.forEach((f, i) => {
+    if (isCaptcha(f) && !f.existing) answers[i] = { note: CAPTCHA_NOTE };
+  });
   seedResume(!!(await chrome.storage.local.get('settings')).settings?.autoApprove);
   render();
-  found.added = newQuestions(fields, old).map((f) => fields.indexOf(f));
+  found.added = fields.flatMap((f, i) => (pairs.has(f) ? [] : [i]));
   return found;
 }
-$('scan').onclick = guard(async (signal) => {
-  const t = await tab();
-  const found = await rescan(t);
-  const r = found.result;
-  // A resume or cover letter upload on the form: the user chooses between tailored files and the saved ones before generating.
-  const uploads = fields.some(tailorTarget);
-  const empty = fields.some((f) => (isResumeField(f) || isCoverField(f)) && !f.existing);
-  const again = !!tailored && (tailored.confirmed || tailored.jd === $('jd').value);
-  if (again && uploads) {
-    // A rescan of the same application: what was written or confirmed before is kept, and nothing is asked again.
-    const { profile = {}, settings = {} } = await chrome.storage.local.get(['profile', 'settings']);
-    await tailorFiles(profile, settings, signal || new AbortController().signal);
-    render();
-    status(
-      fields.length +
-        ' fields detected · ' +
-        (tailored?.confirmed
-          ? 'Your confirmed files for this application are kept.'
-          : 'The files written for this job are still waiting in the resume step.'),
-    );
-    return;
-  }
-  if (!again) tailorChoice = null;
-  if (!again && tailorConfig.on && tailorConfig.prompt && typeof buildReference === 'function' && uploads) {
-    status(fields.length + ' fields detected');
-    if (
-      confirm(
-        'This form has a resume or cover letter upload.\n\nTailor your resume and cover letter for this job?\n\nOK: write them now. ' +
-          (tailorConfig.noReview
-            ? 'They are used without your review (setting in Profile).'
-            : 'You read and confirm them before they are used.') +
-          '\n' +
-          (empty ? 'Cancel: use the files saved in your profile.' : 'Cancel: keep the file that is already on the site.'),
-      )
-    ) {
-      tailorChoice = 'tailor';
+$('scan').onclick = guard(
+  async (signal) => {
+    const t = await tab();
+    const found = await rescan(t);
+    const r = found.result;
+    // A resume or cover letter upload on the form: the user chooses between tailored files and the saved ones before generating.
+    const uploads = fields.some(tailorTarget);
+    const empty = fields.some((f) => (isResumeField(f) || isCoverField(f)) && !f.existing);
+    const again = !!tailored && (tailored.confirmed || tailored.jd === $('jd').value);
+    if (again && uploads) {
+      // A rescan of the same application: what was written or confirmed before is kept, and nothing is asked again.
       const { profile = {}, settings = {} } = await chrome.storage.local.get(['profile', 'settings']);
       await tailorFiles(profile, settings, signal || new AbortController().signal);
       render();
       status(
         fields.length +
           ' fields detected · ' +
-          (tailored?.unreviewed
-            ? 'A resume and cover letter for this job are on the upload cards, used without your review (setting in Profile) · beyond your profile: ' +
-              (tailored.missing || []).length +
-              '. Click Generate answers.'
-            : tailored
-              ? 'A resume and cover letter for this job are ready: read and confirm them in the resume step. Then click Generate answers.'
-              : 'The files were not tailored; see the note on the upload card. Then click Generate answers.'),
+          (tailored?.confirmed
+            ? 'Your confirmed files for this application are kept.'
+            : 'The files written for this job are still waiting in the resume step.'),
       );
-    } else {
-      tailorChoice = 'saved';
-      status(
-        fields.length +
-          ' fields detected · ' +
-          (empty ? 'Your saved resume and cover letter will be used.' : 'The file already on the site is kept.') +
-          ' Click Generate answers.',
-      );
+      return;
     }
-    return;
-  }
-  status(
-    fields.length +
-      ' fields detected' +
-      (found.frameId ? ' in embedded form (' + new URL(r.url).hostname + ')' : '') +
-      (blockedFrames.length && fields.length < 3
-        ? ' · Form may be in an embedded frame from ' +
-          new URL(blockedFrames[0]).hostname +
-          '; click Grant embedded form access, then scan again.'
-        : ''),
-  );
-}, true);
+    if (!again) tailorChoice = null;
+    if (!again && tailorConfig.on && tailorConfig.prompt && typeof buildReference === 'function' && uploads) {
+      status(fields.length + ' fields detected');
+      if (
+        confirm(
+          'This form has a resume or cover letter upload.\n\nTailor your resume and cover letter for this job?\n\nOK: write them now. ' +
+            (tailorConfig.noReview
+              ? 'They are used without your review (setting in Profile).'
+              : 'You read and confirm them before they are used.') +
+            '\n' +
+            (empty ? 'Cancel: use the files saved in your profile.' : 'Cancel: keep the file that is already on the site.'),
+        )
+      ) {
+        tailorChoice = 'tailor';
+        const { profile = {}, settings = {} } = await chrome.storage.local.get(['profile', 'settings']);
+        await tailorFiles(profile, settings, signal || new AbortController().signal);
+        render();
+        status(
+          fields.length +
+            ' fields detected · ' +
+            (tailored?.unreviewed
+              ? 'A resume and cover letter for this job are on the upload cards, used without your review (setting in Profile) · beyond your profile: ' +
+                (tailored.missing || []).length +
+                '. Click Generate answers.'
+              : tailored
+                ? 'A resume and cover letter for this job are ready: read and confirm them in the resume step. Then click Generate answers.'
+                : 'The files were not tailored; see the note on the upload card. Then click Generate answers.'),
+        );
+      } else {
+        tailorChoice = 'saved';
+        status(
+          fields.length +
+            ' fields detected · ' +
+            (empty ? 'Your saved resume and cover letter will be used.' : 'The file already on the site is kept.') +
+            ' Click Generate answers.',
+        );
+      }
+      return;
+    }
+    status(
+      fields.length +
+        ' fields detected' +
+        (found.frameId ? ' in embedded form (' + new URL(r.url).hostname + ')' : '') +
+        (blockedFrames.length && fields.length < 3
+          ? ' · Form may be in an embedded frame from ' +
+            new URL(blockedFrames[0]).hostname +
+            '; click Grant embedded form access, then scan again.'
+          : ''),
+    );
+  },
+  true,
+  true,
+);
 // Questions that the site adds while the form is being filled (for example a follow-up shown after choosing "No"): find them without a manual rescan, draft them, and in one-click mode fill them too.
 async function followUp(auto, signal, round = 0) {
   if (signal?.aborted || !fields.length || round > 2) return;
@@ -7253,13 +7538,13 @@ async function followUp(auto, signal, round = 0) {
   if (!added.length) return;
   const names = added.map((i) => fields[i].question.slice(0, 60)).join('; '),
     many = added.length > 1;
-  const open = added.filter((i) => !fields[i].existing && !answers[i]?.value);
+  const open = added.filter((i) => !fields[i].existing && !answers[i]?.value && !isCaptcha(fields[i]));
   let drafted = false;
   if (open.length && draftJD !== null && draftJD === $('jd').value) {
     open.forEach((i) => changes.set(i, 'attention'));
     try {
       await generate(auto, signal, true);
-      drafted = true;
+      drafted = open.some((i) => answers[i]?.value);
     } catch {
       render();
     }
@@ -7296,7 +7581,9 @@ async function followUp(auto, signal, round = 0) {
       (drafted ? ' with a draft' : '') +
       ': ' +
       names +
-      '. Review, approve and fill.',
+      (added.every((i) => isCaptcha(fields[i]))
+        ? '. Solve ' + (many ? 'them' : 'it') + ' on the website yourself, just before you submit.'
+        : '. Review, approve and fill.'),
   );
 }
 function applyQuestionFilter() {
@@ -7346,7 +7633,9 @@ function updateBulkApproval() {
   }
 }
 function counter() {
-  const retryCount = fields.filter((f, i) => !f.existing && !answers[i]?.value && ['attention', 'stopped'].includes(changes.get(i))).length;
+  const retryCount = fields.filter(
+    (f, i) => !f.existing && !isCaptcha(f) && !answers[i]?.value && ['attention', 'stopped'].includes(changes.get(i)),
+  ).length;
   $('retryFailed').hidden = !retryCount;
   $('retryFailed').disabled = busy || !retryCount;
   $('retryFailed').textContent = 'Retry failed / stopped answers (' + retryCount + ')';
@@ -7419,8 +7708,7 @@ function attentionCards() {
       return card.dataset.problem === '1' || (empty && (f.required || ch === 'attention' || ch === 'stopped'));
     });
 }
-function jumpToAttention() {
-  const list = attentionCards();
+function jumpToAttention(list = attentionCards()) {
   if (!list.length) {
     status('Nothing needs attention now.');
     return;
@@ -7729,32 +8017,58 @@ function parseAnswers(reply, ids = []) {
   if (!best.length) throw Error('Invalid batch JSON');
   return best;
 }
-// "10+ years" for a small box that asks for years: the number, when the draft holds exactly one and says nothing that changes it.
+// "10+ years" for a small box that asks for years: the number, when the whole draft is one number of years. "Never used PHP 8", "18 mos" or
+// a sentence with a number in it is none: the AI is then asked for a shorter answer.
 function yearsNumber(f, v) {
   if (
+    !(f.maxLength <= 10) ||
     !/\b(?:years|yrs)\b|\byear\(s\)|\bexperience\b.*\by(?:ea)?r\b/i.test(f.question) ||
     /^(?:do|did|have|are|is|will|can)\b/i.test(f.question)
   )
     return '';
-  if (/month|week|\bday|less|fewer|under|below|almost|nearly|up to|at most|\bnot?\b/i.test(v)) return '';
-  const n = v.match(/\d+(?:[.,]\d+)?/g) || [];
-  return n.length === 1 && n[0].length <= f.maxLength && parseFloat(n[0].replace(',', '.')) <= 60 ? n[0] : '';
+  const n = String(v)
+    .trim()
+    .match(
+      /^(?:i have )?(?:(?:about|around|approximately|approx\.?|roughly|over|more than|at least|~)\s*)?(\d{1,2}(?:[.,]\d+)?)\s*\+?(?:\s*(?:years?|yrs?)\b\.?)?(?: (?:of )?(?:[a-z]+ ){0,3}experience)?\.?$/i,
+    )?.[1];
+  return n && n.length <= f.maxLength && parseFloat(n.replace(',', '.')) <= 60 ? n : '';
 }
 // The site's own check that a person is there. It is never sent to the AI and never answered by ApplyPilot.
-// The scan marks the box beside a CAPTCHA picture; otherwise the question tells. A question about working with CAPTCHAs is a question.
+// The scan marks the box beside a CAPTCHA picture; otherwise the question tells. A question about working with CAPTCHAs, and a consent that
+// mentions reCAPTCHA, are questions.
 function isCaptcha(f) {
   if (f.captcha) return true;
-  if (f.type === 'file' || f.type === 'textarea') return false;
+  const q = String(f.question || '')
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s*]+|[\s*]+$/g, '');
+  if (f.type === 'checkbox')
+    return /^(?:please )?(?:(?:confirm|verify|check|tick) )?(?:that )?(?:i(?:['’]m| am)|you are) (?:not a (?:ro)?bot|(?:a )?human)\W*$/i.test(
+      q,
+    );
+  if (!['text', 'search', 'number', 'tel'].includes(f.type) || q.length > 160) return false;
   return (
-    (/captcha|\bnot a robot\b/i.test(f.question) &&
-      !/\b(?:experienced?|familiar|worked|describe|explain|bypass\w*|scrap\w*|have you|did you|do you|how|why|years)\b/i.test(
-        f.question,
+    // "What is 4 + 5?"
+    /^(?:(?:please )?(?:solve|answer|calculate|captcha|security (?:question|check)|anti-?spam|spam (?:check|protection))\W{1,3})?(?:(?:what(?: is|['’]?s)|how much is) )?\d{1,3} ?(?:[-+−–×x*/÷]|plus|minus|times|multiplied by|divided by) ?\d{1,3} ?[=?][ =?]*$/i.test(
+      q,
+    ) ||
+    (/captcha/i.test(q.replace(/\b(?:re|h)-?captcha\b/gi, '')) &&
+      !/\?$/.test(q) &&
+      !/\b(?:experienced?|familiar\w*|work(?:ed|ing) (?:with|on)|describe|explain|bypass\w*|scrap\w*|solv(?:ing|ers?)|implement\w*|integrat\w*|buil[dt]|provider|vendor|services?|library|projects?|years|have you|did you|do you|how|why|which)\b/i.test(
+        q,
       )) ||
-    /\b(?:type|enter)\b.{0,40}\b(?:characters|letters|digits|code)\b.{0,30}\b(?:image|picture)\b|\b(?:type|enter)\b.{0,20}\bimage text\b/i.test(
-      f.question,
+    // "Type the characters shown in the image": nothing but the place may follow.
+    /^(?:please )?(?:type|enter|write|copy)(?: in)? (?:the |all |these )?(?:\w+ )?(?:characters|letters|digits|numbers?|code|text|words?)(?: (?:and|or) (?:letters|digits|numbers))?(?: (?:that |which )?(?:you (?:can )?see|(?:(?:are|is) )?(?:shown|displayed|seen|visible)))?(?: (?:in|on|from|of)(?: the| this)? (?:image|picture))(?: (?:above|below|here|(?:on|to) the (?:left|right)|(?:in|into) the (?:box|field)(?: (?:above|below))?))?\W*$/i.test(
+      q,
+    ) ||
+    /^(?:please )?(?:type|enter) (?:the )?(?:(?:characters|letters) (?:that )?(?:you (?:can )?see|(?:are )?(?:shown|displayed))(?: (?:above|below|here))?|image text)\W*$/i.test(
+      q,
     )
   );
 }
+// Another question of this form has the same text ("If yes, please explain", or a second "Company"): which of them a saved answer belongs
+// to cannot be known, so it is neither used nor saved.
+const askedTwice = (f) => fields.some((x) => x !== f && x.type === f.type && answerKey(x.question) === answerKey(f.question));
+const CAPTCHA_NOTE = 'Solve this CAPTCHA on the website yourself, just before you submit. It is not sent to the AI.';
 function normalizeAnswer(a, f) {
   if (f.type === 'checkbox-group') {
     let v = a?.value ?? a?.answer;
@@ -7830,7 +8144,9 @@ async function generate(auto = false, signal, retryOnly = false, autoRetried = f
   const t = await tab();
   if (!(await samePage(t))) throw Error('Rescan current page');
   const { profile = {}, settings = {} } = await chrome.storage.local.get(['profile', 'settings']);
-  const retryIds = new Set(fields.map((f, i) => i).filter((i) => !answers[i]?.value && ['attention', 'stopped'].includes(changes.get(i))));
+  const retryIds = new Set(
+    fields.map((f, i) => i).filter((i) => !isCaptcha(fields[i]) && !answers[i]?.value && ['attention', 'stopped'].includes(changes.get(i))),
+  );
   if (retryOnly && draftJD !== $('jd').value) throw Error('JD changed; generate answers first');
   if (retryOnly && !retryIds.size) throw Error('No failed answers to retry');
   if (!retryOnly) changes.clear();
@@ -7882,7 +8198,7 @@ async function generate(auto = false, signal, retryOnly = false, autoRetried = f
     if (isCaptcha(f)) {
       if (f.existing) return {};
       changes.set(i, 'attention');
-      return { note: 'Solve this CAPTCHA on the website yourself, just before you submit. It is not sent to the AI.' };
+      return { note: CAPTCHA_NOTE };
     }
     if (letterFor(f)) {
       // No AI call: the letter was already written and confirmed for this job.
@@ -7896,7 +8212,7 @@ async function generate(auto = false, signal, retryOnly = false, autoRetried = f
         ? { value: choice, note: 'Matched saved information; individually approve.', verified: true, approved: false }
         : { note: 'Save ' + choiceFactKind(f) + ' in Memory or Profile, or select manually.' };
     }
-    const sa = !f.existing && $('smartLearning').checked ? savedAnswer(f, memory) : '';
+    const sa = !f.existing && $('smartLearning').checked && !askedTwice(f) ? savedAnswer(f, memory) : '';
     if (sa && !eligible.includes(f) && manualOpen(f) && !f.resumeSelector) {
       changes.set(i, 'new');
       return { value: sa, note: 'Reused your saved answer.', verified: true, approved: false };
@@ -8168,9 +8484,11 @@ async function generate(auto = false, signal, retryOnly = false, autoRetried = f
     cooled &&
     !autoRetried &&
     !signal.aborted &&
-    fields.some((f, i) => !f.existing && !answers[i]?.value && ['attention', 'stopped'].includes(changes.get(i)))
+    fields.some((f, i) => !f.existing && !isCaptcha(f) && !answers[i]?.value && ['attention', 'stopped'].includes(changes.get(i)))
   ) {
-    const soon = [...modelCooldown.values()].filter((t) => t > Date.now());
+    // A model that does not exist for this account is not waited for.
+    const gone = (k) => /\|gone$/.test(k) || (modelCooldown.get(k + '|gone') || 0) > Date.now();
+    const soon = [...modelCooldown].filter(([k, t]) => t > Date.now() && !gone(k)).map(([, t]) => t);
     const until = Date.now() + Math.min(90000, Math.max(5000, (soon.length ? Math.min(...soon) : Date.now() + 45000) - Date.now() + 1000));
     while (Date.now() < until && !signal.aborted) {
       status(
@@ -8226,6 +8544,15 @@ async function fill(verifiedOnly = false, signal) {
               );
               return { recoverable: same.length === 1, nth: same.indexOf(f), of: same.length };
             })(),
+            // Another question here differs from this one only by its required mark or number: the page then finds each by its exact name.
+            ...(fields.some(
+              (x) =>
+                x.type === f.type &&
+                coreQuestion(x.question) === coreQuestion(f.question) &&
+                plainQuestion(x.question) !== plainQuestion(f.question),
+            )
+              ? { twin: true }
+              : {}),
           },
         ]
       : [],
@@ -8338,7 +8665,8 @@ async function fill(verifiedOnly = false, signal) {
   if ($('smartLearning').checked) {
     let learned = 0;
     items.forEach((a, j) => {
-      if (results[j] === 'Filled' && !isCaptcha(fields[a.i]) && rememberAnswer(memory, fields[a.i], a.value)) learned++;
+      if (results[j] === 'Filled' && !isCaptcha(fields[a.i]) && !askedTwice(fields[a.i]) && rememberAnswer(memory, fields[a.i], a.value))
+        learned++;
     });
     if (learned) await saveMemory();
   }
@@ -8360,10 +8688,10 @@ async function fill(verifiedOnly = false, signal) {
     } catch {}
     for (const a of kept) {
       const f = fields[a.i],
-        m = sameQuestion(now || [], f);
-      if (m.length !== 1 || !m[0].existing) continue;
+        found = foundAgain(f, now || [], fields);
+      if (!found?.existing) continue;
       f.existing = true;
-      f.existingValue = m[0].existingValue || '';
+      f.existingValue = found.existingValue || '';
       const d = answers[a.i] || (answers[a.i] = {});
       d.userEdited = true;
       d.approved = false;
@@ -8383,10 +8711,10 @@ async function fill(verifiedOnly = false, signal) {
     } catch {}
     for (const a of chosen) {
       const f = fields[a.i],
-        m = sameQuestion(now || [], f, true);
-      if (m.length !== 1 || !m[0].existing) continue;
+        found = foundAgain(f, now || [], fields);
+      if (!found?.existing || JSON.stringify(found.options) !== JSON.stringify(f.options)) continue;
       f.existing = true;
-      f.existingValue = m[0].existingValue || '';
+      f.existingValue = found.existingValue || '';
       const d = answers[a.i] || (answers[a.i] = {});
       d.userEdited = true;
       d.approved = false;
@@ -9386,13 +9714,48 @@ async function reportWords() {
     /name|e-?mail|phone|mobile|address|street|zip|postal|linkedin|github|portfolio|website|url|birth|dob|ssn|social security|passport|national id|tax id/i;
   const secrets = [],
     keys = [];
-  // Where the user lives: the town by itself too ("Location: Porac, Pampanga, Philippines"). A country alone says little and stays.
+  // Where the user lives: each part of it by itself too ("Location: Porac, Pampanga, Philippines (open to remote work)"). A country or a
+  // continent says little and stays, and so do the words that name no place.
+  const countries = new Set(
+    'usa,us,u.s.,u.s.a.,united states of america,america,uk,u.k.,great britain,england,scotland,wales,northern ireland,uae,south korea,north korea,korea,russia,turkey,czech republic,czechia,vietnam,viet nam,holland,the netherlands,ivory coast,burma,myanmar,hong kong,macau,taiwan,palestine,the philippines,europe,eu,european union,asia,southeast asia,africa,north america,south america,latin america,oceania,middle east,emea,apac,latam,worldwide,mobile'.split(
+      ',',
+    ),
+  );
+  try {
+    const names = new Intl.DisplayNames(['en'], { type: 'region', fallback: 'none' });
+    for (let i = 0; i < 676; i++) {
+      const name = names.of(String.fromCharCode(65 + Math.floor(i / 26), 65 + (i % 26)));
+      if (name) countries.add(name.toLowerCase());
+    }
+  } catch {}
+  const REMARK =
+    /\b(?:remote(?:ly)?|hybrid|on-?site|office|anywhere|open|willing|happy|able|ready|relocat\w*|commut\w*|travel\w*|prefer\w*|only|available|flexible|yes|no|none|not|time ?zone|utc|gmt)\b/i;
   const place = (key, value) => {
-    if (!/\b(?:city|town|municipality|location|province|state|region)\b/i.test(key) || /remote|hybrid|on-?site|anywhere/i.test(value))
+    if (
+      !/\b(?:city|town|hometown|municipality|location|province|state|region|county|address|residence|live|based)\b/i.test(key) ||
+      /\b(?:e-?mail|web|url|relocat\w*|willing|commut\w*|travel\w*|remote|authori[sz]\w*|eligib\w*|visa)\b/i.test(key)
+    )
       return;
-    const parts = value.split(/\s*,\s*/);
-    if (parts.length > 1) secrets.push(value, ...parts.slice(0, -1));
-    else if (!/location/i.test(key)) secrets.push(value);
+    const parts = value
+      .replace(/[()[\]]/g, ',')
+      .split(/\s*[,;|/]\s*|\s+[-–—]\s+/)
+      // "12 Rizal St", "based in Porac": the names in it by themselves too. Of a remark ("remote from Porac") only the names.
+      .flatMap((x) => [
+        ...(REMARK.test(x) ? [] : [x, x.replace(/[\d#]+/g, ' ')]),
+        ...(x.match(/\p{Lu}[\p{L}'’.-]+(?: \p{Lu}[\p{L}'’.-]+)*/gu) || []),
+      ])
+      .map((x) => x.replace(/\s+/g, ' ').trim())
+      // "Unit 5", "Block B" and the like stand in every page.
+      .filter(
+        (x) =>
+          x.length > 2 &&
+          !REMARK.test(x) &&
+          !countries.has(x.toLowerCase()) &&
+          !/^(?:(?:unit|block|blk|phase|lot|floor|fl|apt|apartment|suite|street|st|road|rd|avenue|ave|lane|building|bldg|tower|room|rm|house|no|number|village|barangay|brgy|district|zone|north|south|east|west|main|city|town|province|state|center|centre|area|\w|\d+\w{0,2})\b[.,]?\s*)+$/i.test(
+            x,
+          ),
+      );
+    if (parts.length) secrets.push(value, ...parts);
   };
   for (const line of String(profile.info || '').split(/\n/)) {
     const m = line.match(/^\s*([^:]{1,80}):\s*(.+?)\s*$/);
@@ -9506,10 +9869,11 @@ $('finderreport').onclick = guard(async () => {
 // Notes and messages in a report: ApplyPilot's own words, without the answer some of them quote.
 const withoutAnswer = (t) =>
   String(t || '')
-    // Addresses, also one that was cut off in the middle ("sent to jane.doe@"), and the account at the AI provider.
-    .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '[email]')
-    .replace(/[\w.+-]{2,}@(?![\w.-])/g, '[email]')
+    // Addresses, also one that was cut off anywhere ("sent to jane.doe@gm"), and the account, organisation or project at the AI provider.
+    .replace(/[\w.+-]+@[\w.-]*/g, '[email]')
     .replace(/\b(account\s+)['"][\w-]{12,}['"]/gi, '$1[redacted]')
+    .replace(/\b(?:org|proj|acct|user|team|wrkspc)[-_](?=[\w-]*\d)[\w-]{8,}/gi, '[redacted]')
+    .replace(/\b((?:organi[sz]ation|project|account|workspace|tenant)(?: id)?[\s:=]+)['"]?(?=[\w-]*\d)[\w-]{12,}['"]?/gi, '$1[redacted]')
     .replace(
       /\b(already has|pre-selected|site filled|site value|Profile says|draft says) ".*?"(?=[.,;]|$| (?:selected for|here \(|when you)\b| here)/gs,
       '$1 "[redacted]"',
