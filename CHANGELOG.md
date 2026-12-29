@@ -837,3 +837,13 @@ Fixes for the seven problems that a code review of v0.5.50 found.
 - Fill: a dropdown that does not say whether it is open no longer takes the rows of another menu that is already open on the page.
 - Scan: such a dropdown is closed once after its options were read, and not opened again. Before, a few of them could use up the time for reading options.
 - Scan: a line break in an option of a closed menu is read as a space ("Full-time 40 hours", not "Full-time40 hours"), so the option can be filled.
+
+### v0.5.52
+
+For a report from careers-page.com (Manatal): the currency and pay period beside "Current Salary" and "Expected Salary" were listed as "993605 (1 of 2)" and taken for answered, and the salaries stayed empty.
+
+- Scan: several boxes under one label are called what the page asks: "Current Salary: *", "Current Salary — Currency *", "Current Salary — Period *". They were called by a number from the code of the page, and the required mark was missing.
+- Scan: a list that only shows its first row because nobody chose yet ("Barbados dollar", "Hourly") is no longer taken for answered. It gets a draft like any other question. A row counts as chosen when the page marks it, when it is not the first one, or when you or ApplyPilot chose it.
+- Generate: amount, currency and period are filled together from one line of the Profile, without AI: "Current salary: 1200 USD/month", "Expected salary: 1500 USD/month". When the line lacks one of the three, or the form has no box for one of them, the AI is asked.
+- Generate: the AI is told that such boxes are parts of one amount, that a salary stated in the Profile is confirmed, and not to convert it. The parts are asked in one request.
+- Saved answers are used for such boxes only when all parts have one.

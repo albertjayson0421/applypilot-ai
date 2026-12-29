@@ -1814,6 +1814,69 @@ async function pageAgent(mode, ...agentArgs) {
     }
     return mine();
   };
+  // A list without a prompt shows its first row before anyone chose ("Barbados dollar"): that is no answer. It is one when the page itself
+  // marks a row as selected, or once somebody or something chose in the list. A site can draw the list anew: then its name and row tell.
+  const untouched = (e) => {
+    if (e?.tagName !== 'SELECT' || e.multiple) return false;
+    const list = [...e.options],
+      off = (o) => o.disabled || !!o.closest('optgroup[disabled]'),
+      done = (globalThis.__applypilotTouched ||= { els: new WeakSet(), rows: new Map(), heard: new WeakSet() });
+    if (list.filter((o) => !off(o)).length < 2 || list.some((o) => o.defaultSelected)) return false;
+    if (e.selectedIndex < 0 || !list.slice(0, e.selectedIndex).every(off)) return false;
+    if (!done.heard.has(e)) {
+      done.heard.add(e);
+      e.addEventListener('change', () => touch(e));
+    }
+    return !done.els.has(e) && !((e.id || e.name) && done.rows.get(e.id + '|' + e.name) === e.value);
+  };
+  const touch = (e) => {
+    const done = globalThis.__applypilotTouched;
+    done?.els.add(e);
+    if (e.id || e.name) done?.rows.set(e.id + '|' + e.name, e.value);
+  };
+  // What a list beside an amount holds: "currency" (US Dollar, EUR …), "period" (Hourly, per month …) or nothing of this kind.
+  const listKind = (e) => {
+    if (e.tagName !== 'SELECT') return '';
+    const rows = [...e.options].map((o) => o.text.replace(/\s+/g, ' ').trim()).filter((t) => t && !invites(t)),
+      most = (test) => rows.length > 1 && rows.filter(test).length * 5 >= rows.length * 2;
+    const codes = new Set(Intl.supportedValuesOf?.('currency') || ['USD', 'EUR', 'GBP', 'PHP', 'INR', 'CAD', 'AUD', 'JPY', 'CHF', 'SGD']);
+    if (
+      most((t) =>
+        /^(?:(?:per|an?|each|\/) ?)?(?:(?:hour|week|month|year)(?:ly)?|day|daily|annum|annual(?:ly)?|bi-?weekly|semi-?monthly)$/i.test(t),
+      )
+    )
+      return 'period';
+    if (
+      most(
+        (t) =>
+          (t.match(/\b[A-Z]{3}\b/g) || []).some((c) => codes.has(c)) ||
+          /^[$€£¥₱₹₩₽₺₫₦฿]$/.test(t) ||
+          /\b(?:dollars?|euros?|pounds?|yen|yuan|renminbi|rupees?|rupiah|pesos?|francs?|kron[aeo]r?|króna|koruna|dinars?|dirhams?|ri[ya]+ls?|real|lira|shillings?|ringgit|baht|won|zloty|rand|rubles?|hryvnia|forint|dong|naira)\b/i.test(
+            t,
+          ),
+      )
+    )
+      return 'currency';
+    return '';
+  };
+  // Two to four boxes that stand under one label ("Current Salary: *": amount, currency, how often). None when they have labels of their own.
+  const boxRow = (x) => {
+    for (let a = x.parentElement, d = 0; a && d < 5 && !a.matches('form,body'); a = a.parentElement, d++) {
+      const boxes = [...a.querySelectorAll('input:not([type=hidden]),select,textarea')].filter((y) => y.getClientRects().length);
+      if (boxes.length < 2) continue;
+      if (boxes.length > 4 || boxes.some((y) => /^(?:radio|checkbox|file)$/.test(y.type))) return null;
+      const names = [...a.querySelectorAll('label,legend')]
+        .filter((l) => l.getClientRects().length)
+        .map((l) => ({ l, text: (l.innerText || l.textContent || '').replace(/\s+/g, ' ').trim() }))
+        .filter((n) => /\p{L}/u.test(n.text));
+      if (!names.length) continue;
+      const { l, text } = names[0];
+      if (names.length > 1 || text.length > 200 || boxes.some((y) => l.contains(y)) || !(l.compareDocumentPosition(boxes[0]) & 4))
+        return null;
+      return { text, core: text.replace(/[\s*:]+$/, ''), boxes, kinds: boxes.map(listKind) };
+    }
+    return null;
+  };
   // quick: only see which questions the page has now. Dropdowns are not opened to read their options.
   async function scanPage(quick = false) {
     // crypto.randomUUID exists on https pages only.
@@ -3091,6 +3154,25 @@ async function pageAgent(mode, ...agentArgs) {
         }
         return '';
       };
+      // One of several boxes under one label, without a name of its own: the label, and what a list there holds. A box whose placeholder says
+      // the same as the label gets the label, which can have the required mark.
+      const inRow = (x) => {
+        if (!x.matches('input,select') || prevText(x)) return '';
+        const row = boxRow(x);
+        if (!row) return '';
+        const kind = listKind(x),
+          plain = (t) =>
+            String(t || '')
+              .replace(/\s+/g, ' ')
+              .replace(/[\s*:]+$/, '')
+              .trim()
+              .toLowerCase();
+        if (kind) return row.core + ' — ' + (kind === 'currency' ? 'Currency' : 'Period') + (/\*$/.test(row.text) ? ' *' : '');
+        if (x.matches('input') && x.placeholder) return plain(x.placeholder) === plain(row.text) || row.kinds.some(Boolean) ? row.text : '';
+        // A name in the code that says nothing ("993605", "field_12").
+        const code = String(x.name || x.id || '').replace(/field|input|select|question|answer|custom|value|item|[^\p{L}]/giu, '');
+        return code.length < 3 ? row.text : '';
+      };
       // An upload with no label at all: the text of its own drop zone, when that text says what the file is ("Upload your resume or drag and drop it here").
       const zoneText = (x) => {
         if (x.type !== 'file') return '';
@@ -3165,6 +3247,7 @@ async function pageAgent(mode, ...agentArgs) {
               .trim()
               .slice(0, 500)
           : '') ||
+        inRow(x) ||
         // A placeholder the browser never shows (date, time and similar boxes) is not the field's name.
         (/^(?:date|time|month|week|datetime-local|color|range|file|checkbox|radio)$/.test(x.type) ? '' : x.placeholder) ||
         // An upload control keeps its own naming rules: the text before it is often the attached file's name.
@@ -3289,15 +3372,23 @@ async function pageAgent(mode, ...agentArgs) {
                   { value: 'false', label: 'Unchecked' },
                 ]
               : [];
+      // An amount with its currency or period in boxes beside it: the panel answers them together.
+      const row = /^(?:number|text|select-one)$/.test(type) ? boxRow(el) : null,
+        part =
+          row?.kinds.some(Boolean) && row.kinds.filter((k) => !k).length === 1 && new Set(row.kinds).size === row.kinds.length
+            ? listKind(el) || (el.tagName === 'INPUT' ? 'amount' : '')
+            : '',
+        chosen = el.tagName === 'SELECT' && !untouched(el);
       out.push({
         id,
         type,
         question,
         options,
         ...(mediaCard ? { media: true } : {}),
+        ...(part ? { part, partOf: row.core } : {}),
         existingValue:
           el.tagName === 'SELECT'
-            ? validOption(el.selectedOptions[0])
+            ? chosen && validOption(el.selectedOptions[0])
               ? optionKey(el.selectedOptions[0])
               : ''
             : type === 'radio'
@@ -3363,7 +3454,7 @@ async function pageAgent(mode, ...agentArgs) {
               : el.type === 'range'
                 ? sliderMoved(el)
                 : !!(el.tagName === 'SELECT'
-                    ? Array.from(el.selectedOptions).some(validOption)
+                    ? chosen && Array.from(el.selectedOptions).some(validOption)
                     : (el.value &&
                         !(
                           (el.type === 'tel' || /^tel/.test(el.autocomplete || '') || el.inputMode === 'tel') &&
@@ -5155,7 +5246,7 @@ async function pageAgent(mode, ...agentArgs) {
         !['checkbox', 'radio'].includes(x.type) &&
         x.getAttribute('role') !== 'combobox' &&
         (x.tagName === 'SELECT'
-          ? !validOption(x.selectedOptions[0])
+          ? !validOption(x.selectedOptions[0]) || untouched(x)
           : ['INPUT', 'TEXTAREA'].includes(x.tagName) && !String(x.value || '').trim());
       // A dropdown that was answered on the site after the scan keeps that answer, as a text box does.
       a.hadChoice = a.type === 'combobox' && !!refreshed.find((f) => f.id === a.id)?.existing;
@@ -5733,6 +5824,8 @@ async function pageAgent(mode, ...agentArgs) {
       const key = optionKey(chosen),
         label = norm(chosen.text);
       e.selectedIndex = chosen.index;
+      untouched(e);
+      touch(e);
       for (const name of ['input', 'change', 'blur', 'chosen:updated']) e.dispatchEvent(new Event(name, { bubbles: true, composed: true }));
       if (
         (!e.getClientRects().length ||
@@ -5842,7 +5935,7 @@ async function pageAgent(mode, ...agentArgs) {
       const accepted = () => (!e.validity || e.validity.valid ? 'Filled' : 'Check validation');
       if (
         e.tagName === 'SELECT'
-          ? validOption(e.selectedOptions[0]) && optionKey(e.selectedOptions[0]) === a.value
+          ? validOption(e.selectedOptions[0]) && optionKey(e.selectedOptions[0]) === a.value && !untouched(e)
           : (e.isContentEditable ? e.textContent : e.value) === a.value
       )
         return accepted();
@@ -5852,7 +5945,7 @@ async function pageAgent(mode, ...agentArgs) {
       }
       if (
         e.tagName === 'SELECT'
-          ? validOption(e.selectedOptions[0])
+          ? validOption(e.selectedOptions[0]) && !untouched(e)
           : (e.value && !(telLike(e) && /^\s*\(?\+\d{1,4}\)?\s*$/.test(e.value))) || (e.isContentEditable && e.textContent)
       ) {
         if (!(a.overwrite || a.wasEmpty)) return 'Skipped existing value';
@@ -8398,6 +8491,94 @@ function screeningValue(f, info) {
   if (f.maxLength && value.length > f.maxLength) return null;
   return { value, exact: true, note: 'Matched ' + label + ' (' + value + ').' };
 }
+// An amount with its currency and period in boxes of their own ("Current Salary": 1200, US Dollar, Monthly). All of them come from the one
+// line of the profile about this pay ("Current salary: $1200 USD/month"), or none does: a wrong currency would change what the number says.
+const PAY = /\b(?:salary|compensation|pay|wages?|remuneration|income|ctc|(?:hourly|daily|monthly|day) rate|rate)\b/i;
+const partsOf = (f, list) => (f.part ? list.filter((x) => x.part && x.partOf === f.partOf) : []);
+function payLine(name, info) {
+  const kind = (t) =>
+    /\b(?:expect\w*|desired|target|asking|minimum)\b/i.test(t)
+      ? 'expected'
+      : /\b(?:current|present|last|previous|latest)\b/i.test(t)
+        ? 'current'
+        : '';
+  const want = PAY.test(name) && kind(name);
+  if (!want) return '';
+  const said = [
+    ...new Set(
+      profileLines(info)
+        .filter((l) => PAY.test(l.key) && kind(l.key) === want)
+        // "Expected salary (USD/month): 1200"
+        .map((l) => {
+          const more = l.key.match(/\(([^)]*)\)/)?.[1] || l.key.match(/\b(?:(?:usd|eur|gbp|php|inr|cad|aud|sgd)\b.*|per .*)$/)?.[0] || '';
+          return l.value + (more ? ' ' + more.replace(/\b(?:usd|eur|gbp|php|inr|cad|aud|sgd)\b/g, (c) => c.toUpperCase()) : '');
+        }),
+    ),
+  ];
+  return said.length === 1 ? said[0] : '';
+}
+function payParts(line) {
+  const codes = new Set(Intl.supportedValuesOf?.('currency') || []),
+    found = new Set((line.match(/\b[A-Z]{3}\b/g) || []).filter((c) => codes.has(c)));
+  if (!found.size)
+    for (const [sign, code] of [
+      ['€', 'EUR'],
+      ['£', 'GBP'],
+      ['₱', 'PHP'],
+      ['₹', 'INR'],
+      ['US$', 'USD'],
+    ])
+      if (line.includes(sign)) found.add(code);
+  const numbers = line.match(/\d[\d,]*(?:\.\d+)?(?:\s?k\b)?/gi) || [],
+    periods = [
+      ['hour', /\bhour(?:ly)?\b|\/\s?hr?\b|\bper hr\b/i],
+      ['day', /\bdaily\b|\bday\b/i],
+      ['week', /\bweek(?:ly)?\b/i],
+      ['month', /\bmonth(?:ly)?\b|\/\s?mo\b/i],
+      ['year', /\byear(?:ly)?\b|\bannual(?:ly)?\b|\bannum\b|\/\s?yr?\b/i],
+    ].filter((p) => p[1].test(line));
+  let amount = '';
+  if (numbers.length === 1 && /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?(?:\s?k)?$/i.test(numbers[0]))
+    amount = String(Number(numbers[0].replace(/[,\sk]/gi, '')) * (/k$/i.test(numbers[0]) ? 1000 : 1));
+  return { amount, currency: found.size === 1 ? [...found][0] : '', period: periods.length === 1 ? periods[0][0] : '' };
+}
+function payValue(f, list, info) {
+  const row = partsOf(f, list),
+    line = row.length > 1 && new Set(row.map((x) => x.part)).size === row.length ? payLine(f.partOf, info) : '';
+  if (!line) return null;
+  const said = payParts(line);
+  // Every box of the row must have its part, and a currency or period without a box of its own must not get lost.
+  if (!said.amount || ['currency', 'period'].some((k) => !said[k] || !row.some((x) => x.part === k))) return null;
+  const only = (x, test) => {
+    const m = x.options.filter((o) => test(String(o.label).replace(/\s+/g, ' ').trim()));
+    return m.length === 1 ? m[0].value : null;
+  };
+  const value = (x) => {
+    if (x.part === 'amount') return said.amount;
+    if (x.part === 'period') {
+      const names = {
+        hour: /^\W*(?:(?:per|an?) )?hour(?:ly)?$/i,
+        day: /^\W*(?:(?:per|a) )?(?:day|daily)$/i,
+        week: /^\W*(?:(?:per|a) )?week(?:ly)?$/i,
+        month: /^\W*(?:(?:per|a) )?month(?:ly)?$/i,
+        year: /^\W*(?:(?:per|a) )?(?:year(?:ly)?|annum|annual(?:ly)?)$/i,
+      };
+      return only(x, (t) => names[said.period].test(t));
+    }
+    const plain = (t) =>
+        t
+          .toLowerCase()
+          .replace(/[^\p{L}]+/gu, ' ')
+          .trim(),
+      name = plain(new Intl.DisplayNames(['en'], { type: 'currency' }).of(said.currency));
+    return (
+      only(x, (t) => new RegExp('\\b' + said.currency + '\\b').test(t)) ??
+      only(x, (t) => plain(t) === name || plain(t).startsWith(name + ' '))
+    );
+  };
+  if (row.some((x) => value(x) === null)) return null;
+  return { value: value(f), note: 'From your Profile: ' + line + '.' };
+}
 function verifiedValue(f, info) {
   if (f.options.length || !['text', 'email', 'tel', 'url', 'textarea'].includes(f.type)) return '';
   const aliases = {
@@ -8713,7 +8894,10 @@ async function generate(auto = false, signal, retryOnly = false, autoRetried = f
         ? { value: choice, note: 'Matched saved information; individually approve.', verified: true, approved: false }
         : { note: 'Save ' + choiceFactKind(f) + ' in Memory or Profile, or select manually.' };
     }
-    const sa = !f.existing && $('smartLearning').checked && !askedTwice(f) ? savedAnswer(f, memory) : '';
+    const sa =
+      !f.existing && $('smartLearning').checked && !askedTwice(f) && partsOf(f, fields).every((x) => savedAnswer(x, memory))
+        ? savedAnswer(f, memory)
+        : '';
     if (sa && !eligible.includes(f) && manualOpen(f) && !f.resumeSelector) {
       changes.set(i, 'new');
       return { value: sa, note: 'Reused your saved answer.', verified: true, approved: false };
@@ -8722,6 +8906,11 @@ async function generate(auto = false, signal, retryOnly = false, autoRetried = f
     if (!f.required && /^(suffix|former name)\s*$/i.test(f.question.trim())) {
       changes.delete(i);
       return {};
+    }
+    const pay = payValue(f, fields, profile.info || '');
+    if (pay) {
+      changes.set(i, 'new');
+      return { value: pay.value, note: pay.note, verified: true, approved: !!(auto || settings.autoApprove) };
     }
     let v = verifiedValue(f, profile.info || '') || memoryValue(f, memory);
     if (v && (f.datePicker || f.type === 'date')) {
@@ -8791,6 +8980,12 @@ async function generate(auto = false, signal, retryOnly = false, autoRetried = f
       group = [];
       batches.push([item]);
     } else {
+      // The parts of one amount are asked together.
+      const row = pending.filter((x) => partsOf(f, fields).includes(x.f));
+      if (row[0] === item && group.length && group.length + row.length > 5) {
+        batches.push(group);
+        group = [];
+      }
       group.push(item);
       if (group.length === 5) {
         batches.push(group);
@@ -8820,6 +9015,16 @@ async function generate(auto = false, signal, retryOnly = false, autoRetried = f
         : {}),
       ...(f.range ? { type: 'number', min: f.range.min, max: f.range.max, step: f.range.step, format: 'one number, digits only' } : {}),
       ...(f.type === 'number' && !f.range ? { format: 'one number, digits only' } : {}),
+      ...(f.part && PAY.test(f.partOf)
+        ? {
+            partHint:
+              'This is only the ' +
+              f.part +
+              ' of "' +
+              f.partOf +
+              '"; the other parts are fields of their own beside it. If the profile states this pay, it is confirmed: give the number, the currency and the period exactly as stated there, without converting. All parts must describe the same amount. If the profile does not state it, leave every part empty.',
+          }
+        : {}),
       ...(f.datePicker || f.type === 'date' ? { dateFormat: f.dateFormat || 'YYYY-MM-DD' } : {}),
       verifiedKnowledge: relevantKnowledge(memory, activeJD, f.question),
       preferences: questionPrompts.get(f.id) || '',
