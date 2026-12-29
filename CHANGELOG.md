@@ -847,3 +847,16 @@ For a report from careers-page.com (Manatal): the currency and pay period beside
 - Generate: amount, currency and period are filled together from one line of the Profile, without AI: "Current salary: 1200 USD/month", "Expected salary: 1500 USD/month". When the line lacks one of the three, or the form has no box for one of them, the AI is asked.
 - Generate: the AI is told that such boxes are parts of one amount, that a salary stated in the Profile is confirmed, and not to convert it. The parts are asked in one request.
 - Saved answers are used for such boxes only when all parts have one.
+
+### v0.5.53
+
+For two reports: on a Greenhouse form only the first 100 schools could be chosen, although the website finds more while typing; on a Webflow form (Cloud Employee) the box "Upload your CV" was called "Browser a file" and got no resume.
+
+- Scan: a dropdown that shows only the first part of its list, and searches its server for what is typed, is recognised.
+- Review: the card of such a dropdown is a box to type in. After two letters the website is searched, and what it finds is shown as buttons. A search chooses nothing on the website and closes the dropdown again.
+- Generate: an answer that is not among the first options is kept with a note, no longer refused. The AI is told that the list goes on. Saved answers outside the first options are used again.
+- Fill: such an answer is searched on the website, also without a short form at its end ("Angeles University Foundation (AUF)").
+- Fill and search wait up to 15 seconds while the list says that it is loading (3 and 5 seconds before). "Finds nothing" is said only when the website says so.
+- Scan: the button of an upload ("Browser a file", "Datei auswählen") is no longer taken for its question. The text above it is, so a CV box is known as one and gets the resume.
+- "Where are you currently located?" is answered from the location in the Profile, without AI.
+- A question with several choices, such as "What roles are you interested in?", is no longer called sensitive in its note.

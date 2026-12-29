@@ -983,6 +983,7 @@ async function tab() {
 }
 async function run(t, func, args = [], frameId) {
   if (func && func.agent) {
+    if (func !== lookUp && looking) await looking;
     args = [func.agent, ...args];
     func = pageAgent;
   }
@@ -3078,7 +3079,7 @@ async function pageAgent(mode, ...agentArgs) {
           )
             break;
           const near = [...a.querySelectorAll('label,legend,[class*=label],[class*=Label],h1,h2,h3,h4,h5,h6,[role=heading]')],
-            l = near.find((e) => !shownByControl(e, x));
+            l = near.find((e) => !shownByControl(e, x) && !fileButton(e, x));
           // Text made only of invisible characters (a zero-width space inside a decorative legend) is not a label.
           const seen = (t) => (t || '').replace(/[\u200B-\u200D\u2060\uFEFF]/g, '').trim();
           const text = seen(l?.innerText);
@@ -3097,7 +3098,7 @@ async function pageAgent(mode, ...agentArgs) {
             help ||= prev;
           }
           // Only when nothing else names the box.
-          const other = seen(near[0]?.innerText);
+          const other = near[0] && !fileButton(near[0], x) ? seen(near[0].innerText) : '';
           if (!l && other && other.length < 500 && !genericUpload(other, x)) shown ||= other;
         }
         return help || shown;
@@ -3122,8 +3123,26 @@ async function pageAgent(mode, ...agentArgs) {
         c.querySelectorAll('svg,style,script').forEach((x) => x.remove());
         return c.textContent || '';
       };
+      // The button of an upload that is a label ("Browser a file", "Datei auswählen"): it says what a click does, not which file is asked for.
+      const fileButton = (l, x) => {
+        if (
+          x.type !== 'file' ||
+          !(l.matches('[role=button]') || /(?:^|[\s_-])(?:btn|button)(?![a-z])/i.test(l.getAttribute('class') || ''))
+        )
+          return false;
+        const t = ltext(l).replace(/\s+/g, ' ').trim();
+        return (
+          t.split(' ').length <= 6 &&
+          /(?<!\p{L})(?:files?|datei(?:en)?|fichiers?|archivos?|ficheros?|arquivos?|ficheiros?|bestand(?:en)?|plik(?:i|ów)?|fil(?:er)?)(?!\p{L})/iu.test(
+            t,
+          ) &&
+          !/(?<!\p{L})(?:resumes?|résumés?|cvs?|curriculum|cover|letters?|portfolio|transcripts?|certificat\w*|photos?|images?|pictures?|diplomas?|passport|licen[cs]e|other|additional|supporting|more|optional|audio|video|lebenslauf|anschreiben|zeugnis\w*)(?!\p{L})/iu.test(
+            t,
+          )
+        );
+      };
       const named = (x) => {
-        const ls = Array.from(x.labels || []),
+        const ls = Array.from(x.labels || []).filter((l) => !fileButton(l, x)),
           shown = ls.filter((l) => l.getClientRects().length);
         const t = [...new Set((shown.length ? shown : ls).map((l) => ltext(l).trim()).filter((t) => t && !genericUpload(t, x)))].join(' ');
         const a = String(x.getAttribute('aria-label') || '')
@@ -3253,6 +3272,13 @@ async function pageAgent(mode, ...agentArgs) {
         // An upload control keeps its own naming rules: the text before it is often the attached file's name.
         (x.type === 'file' ? '' : prevText(x)) ||
         zoneText(x) ||
+        // Nothing names the upload: the words of its button, unless the name in the code says which file it is.
+        (/resume|cv|cover|letter/i.test([x.name, x.id].join(' '))
+          ? ''
+          : [...(x.labels || [])]
+              .filter((l) => fileButton(l, x))
+              .map((l) => ltext(l).trim())
+              .filter((t) => !genericUpload(t, x))[0]) ||
         x.name ||
         x.id;
       const groupLabel = (x, t) => {
@@ -4087,6 +4113,25 @@ async function pageAgent(mode, ...agentArgs) {
           step();
           const rows = await steadyRows(discover, 4);
           opts = partOfList(rows) ? [] : pick(rows);
+          // A box to type in that shows a round number of rows can have more: the site searches its server for what is typed, or loads the
+          // next page at the end of the list (Greenhouse: 100 schools of thousands).
+          if (!e.readOnly && opts.length >= 20 && rows.length % 5 === 0) {
+            let more = rows.length >= 50 && rows.length % 10 === 0;
+            const list = more ? null : rows[0].closest('[role=listbox]');
+            const scrolls = [list, ...(list ? list.querySelectorAll('*') : [])].find(
+              (x) => x && x.scrollHeight > x.clientHeight + 4 && x.clientHeight > 40,
+            );
+            if (scrolls) {
+              const at = scrolls.scrollTop;
+              scrolls.scrollTop = scrolls.scrollHeight;
+              for (let i = 0; i < 12 && !more; i++) {
+                await pause(50);
+                more = discover().length > rows.length;
+              }
+              scrolls.scrollTop = at;
+            }
+            if (more) f.more = true;
+          }
           // Part of a long list: opening it another way shows no more of it.
           if (rows.length && !opts.length) break;
         }
@@ -4096,6 +4141,7 @@ async function pageAgent(mode, ...agentArgs) {
         if (previous && previous !== e && previous.isConnected) previous.focus({ preventScroll: true });
         else if (previous !== e) e.blur();
         if (opts.length > 600) opts = [];
+        if (!opts.length) delete f.more;
       }
       if (opts.length) f.options = [...new Set(opts)].map((label) => ({ value: label, label }));
       f.existing = !vacant();
@@ -5685,7 +5731,9 @@ async function pageAgent(mode, ...agentArgs) {
           setter.call(e, q);
           e.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
           if (!options().length) pressKey(e, 'ArrowDown');
-          for (let i = 0; i < 30; i++) {
+          // Three seconds, or up to fifteen while the list says that it is loading.
+          for (let i = 0; i < 150 && !globalThis.__applypilotStop; i++) {
+            if (i >= 30 && listSays(e, box) !== 'loading') break;
             await wait(100);
             const m = pickFn(options());
             if (m) return m;
@@ -5693,6 +5741,13 @@ async function pageAgent(mode, ...agentArgs) {
           return null;
         };
         match = await type(a.value.trim(), choose);
+        // "Angeles University Foundation (AUF)": the site can know it without the short form.
+        const bare = a.value.replace(/\s*\([^()]*\)\s*$/, '').trim();
+        if (!match && bare && bare !== a.value.trim())
+          match = await type(bare, (list) => {
+            const m = list.filter((o) => loose(optText(o)) === loose(bare));
+            return m.length === 1 ? m[0] : null;
+          });
         const parts = a.value
           .split(',')
           .map((x) => x.trim())
@@ -6089,10 +6144,92 @@ async function pageAgent(mode, ...agentArgs) {
     }
     return results;
   }
+  // What the open list of a dropdown says in place of rows: 'loading' while its server works, 'none' when it has nothing.
+  function listSays(e, box) {
+    const roots = [...new Set([...popupsOf(e), box].filter(Boolean))];
+    if (
+      roots.some((r) =>
+        [r, ...r.querySelectorAll('[aria-busy=true],[role=progressbar]')].some(
+          (x) => x.matches('[aria-busy=true],[role=progressbar]') && onScreen(x),
+        ),
+      )
+    )
+      return 'loading';
+    const said = roots
+      .flatMap((r) => [r, ...r.querySelectorAll('*')])
+      .filter((x) => !x.children.length && x.textContent.length < 60 && waiting(x.textContent) && onScreen(x))
+      .map((x) => x.textContent.trim());
+    return said.some((t) => /^(?:loading|searching)/i.test(t)) ? 'loading' : said.length ? 'none' : '';
+  }
+  // Types a text into a dropdown that searches, reads what the site offers for it, and leaves the dropdown as it was. Never selects.
+  async function lookUp(id, question, text) {
+    let e = document.querySelector('[data-applypilot="' + id + '-0"]');
+    if (!e) {
+      const f = (await scanPage(true)).fields.filter((x) => x.type === 'combobox' && x.question === question);
+      e = f.length === 1 ? document.querySelector('[data-applypilot="' + f[0].id + '-0"]') : null;
+    }
+    if (e?.tagName !== 'INPUT' || e.readOnly || e.disabled || e.value) return null;
+    const box = fieldBox(e),
+      known = new Set([...document.querySelectorAll('[role=listbox]')].filter(onScreen)),
+      before = new Set([...popupsShown(), ...popupsOf(e).filter(onScreen)]),
+      previous = document.activeElement;
+    const rows = () => {
+      const own = popupsOf(e),
+        local = [...box.querySelectorAll('[role=listbox]')],
+        fresh = [...document.querySelectorAll('[role=listbox]')].filter((l) => !known.has(l) && onScreen(l));
+      return (own.length ? own : local.length ? local : fresh.length === 1 ? fresh : [])
+        .flatMap((r) => [...r.querySelectorAll('[role=option]')])
+        .filter((o) => o.getClientRects().length && !offRow(o))
+        .map((o) => (o.getAttribute('aria-label') || o.innerText || o.textContent || '').replace(/\s+/g, ' ').trim())
+        .filter((t) => t && !waiting(t));
+    };
+    const type = (v) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, v);
+      e.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+    };
+    e.focus({ preventScroll: true });
+    pressKey(e, 'ArrowDown');
+    for (let i = 0; i < 20 && !rows().length; i++) await pause(50);
+    const first = rows().join('\n');
+    type(text);
+    // The rows of before can stay until the server has replied. Three readings in a row that agree are the reply.
+    let found = [],
+      last = null,
+      same = 0,
+      says = '',
+      none = 0;
+    // Five seconds, or up to fifteen while the list says that it is loading. A list that says "No options" for 0.8 s has nothing.
+    for (let i = 0; i < 150 && same < 3 && none < 8 && (i < 50 || says === 'loading') && !globalThis.__applypilotStop; i++) {
+      await pause(100);
+      const now = rows(),
+        key = now.join('\n');
+      same = now.length && key !== first && key === last ? same + 1 : 0;
+      last = key;
+      found = key === first ? [] : now;
+      says = now.length ? '' : listSays(e, box);
+      none = says === 'none' ? none + 1 : 0;
+    }
+    // A list that does not change filters nothing: only rows with the words count.
+    if (!found.length) {
+      const words = text.toLowerCase().split(/\s+/);
+      found = rows().filter((t) => words.every((w) => t.toLowerCase().includes(w)));
+    }
+    if (e.isConnected) {
+      type('');
+      await closeDropdown(() => e, { before, control: controlOf(e, box), rows: () => rows().length > 0, always: true });
+      if (previous && previous !== e && previous.isConnected && previous !== document.body) previous.focus({ preventScroll: true });
+      else e.blur();
+    }
+    return found.length || says === 'none' ? [...new Set(found)].slice(0, 30) : 'late';
+  }
+  if (mode === 'look') return lookUp(...agentArgs);
   return mode === 'scan' ? scanPage(...agentArgs) : fillPage(...agentArgs);
 }
 const scanPage = { agent: 'scan' },
-  fillPage = { agent: 'fill' };
+  fillPage = { agent: 'fill' },
+  lookUp = { agent: 'look' };
+// The search in a dropdown of the website that runs right now for a card (suggest): a scan or a fill waits for it.
+let looking = null;
 function choiceFactKind(f) {
   if (f.type !== 'checkbox-group' || /consent|agree|privacy|terms|signature|declaration|certify|acknowledge/i.test(f.question)) return '';
   if (/authori[sz]ed to work|work authori[sz]ation/i.test(f.question)) return 'authorized work locations';
@@ -6368,6 +6505,78 @@ function overwriting(f, i) {
   if (swapFile(f, i)) return true;
   return replaceable(f) && (!!answers[i]?.userEdited || !!answers[i]?.picked) && !!v.trim() && v !== (f.existingValue || '');
 }
+// Under the card of a dropdown that has more options than it shows at first: what the website finds for the typed text, to pick from.
+function suggestions(f, input) {
+  const box = document.createElement('div');
+  box.className = 'suggestions';
+  let timer = 0,
+    asked = '';
+  const show = (text, list = []) => {
+    box.replaceChildren();
+    const say = document.createElement('small');
+    say.textContent = text;
+    box.append(say);
+    for (const label of list) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'secondary';
+      b.textContent = label;
+      b.onclick = () => {
+        input.value = asked = label;
+        input.oninput();
+        clearTimeout(timer);
+        show('Chosen. Tick Approve for filling.');
+      };
+      box.append(b);
+    }
+  };
+  const near = (q) => {
+    const words = q.toLowerCase().split(/\s+/);
+    return f.options.map((o) => o.label).filter((l) => words.every((w) => l.toLowerCase().includes(w)));
+  };
+  const search = async () => {
+    const q = input.value.trim();
+    if (q.length < 2 || q === asked || !input.isConnected) return;
+    // One search at a time, and none while the panel works on the page.
+    if (busy || looking) return void (timer = setTimeout(search, 400));
+    asked = q;
+    show('Searching on the website…', near(q).slice(0, 8));
+    let found = null,
+      done;
+    looking = new Promise((r) => (done = r));
+    try {
+      const t = await tab();
+      if (target && t.id === target.id && t.url === target.url) found = await run(t, lookUp, [f.id, f.question, q], target.frameId);
+    } catch {
+    } finally {
+      looking = null;
+      done();
+    }
+    if (input.value.trim() !== q || !input.isConnected) return;
+    const late = found === 'late';
+    if (late) found = null;
+    const list = (found || near(q)).slice(0, 12);
+    show(
+      list.length
+        ? found
+          ? 'Found on the website:'
+          : 'From the first options of the website:'
+        : found
+          ? 'The website finds nothing for this. Try fewer words.'
+          : (late ? 'The website shows nothing new for this.' : 'The website could not be searched now.') +
+            ' The answer is searched there when you fill.',
+      list,
+    );
+  };
+  show('Type to search. The website has more options than the first ' + f.options.length + '.');
+  return {
+    box,
+    typed: () => {
+      clearTimeout(timer);
+      if (input.value.trim() !== asked) timer = setTimeout(search, 600);
+    },
+  };
+}
 function confirmable(f) {
   return f.manual && ['checkbox', 'checkbox-group', 'button-group', 'radio', 'select-one'].includes(f.type);
 }
@@ -6525,7 +6734,9 @@ function render() {
     note.className = 'note';
     note.textContent = f.manual
       ? sensitiveOpen(f)
-        ? 'Sensitive question: check the answer before filling.'
+        ? groupDraftable(f)
+          ? 'Several choices are possible: check them before filling.'
+          : 'Sensitive question: check the answer before filling.'
         : f.type === 'file'
           ? f.media
             ? 'Video or audio answer: record or upload it on the site yourself. ApplyPilot does not fill it.'
@@ -6576,8 +6787,9 @@ function render() {
       };
       box.append(promptButton);
     }
-    const input = document.createElement(f.options.length && f.type !== 'checkbox-group' ? 'select' : 'textarea');
-    if (f.options.length && f.type !== 'checkbox-group') {
+    const asList = f.options.length && f.type !== 'checkbox-group' && !f.more,
+      input = document.createElement(asList ? 'select' : 'textarea');
+    if (asList) {
       for (const o of [{ value: '', label: 'Choose…' }, ...f.options]) {
         const op = document.createElement('option');
         op.value = o.value;
@@ -6640,6 +6852,8 @@ function render() {
       box.append(choices);
     }
     box.append(input);
+    const suggest = f.more ? suggestions(f, input) : null;
+    if (suggest) box.append(suggest.box);
     const check = document.createElement('input');
     check.type = 'checkbox';
     check.id = 'approve' + i;
@@ -6675,6 +6889,7 @@ function render() {
       a.value = input.value;
       a.approved = false;
       a.userEdited = true;
+      suggest?.typed();
       if (f.existing)
         note.textContent =
           input.value.trim() && input.value !== (f.existingValue || '')
@@ -8398,7 +8613,11 @@ const screeningTopics = [
     q: /^(?:country|country of residence|place of residence)\b|which country do you (?:live|reside)|where do you (?:currently )?(?:live|reside)/i,
     text: true,
   },
-  { keys: ['current location', 'location', 'city'], q: /^(?:current location|location|city)\b|current (?:city|location)/i, text: true },
+  {
+    keys: ['current location', 'location', 'city'],
+    q: /^(?:current location|location|city)\b|current (?:city|location)|where are you (?:currently )?(?:located|based)/i,
+    text: true,
+  },
   {
     keys: ['years of experience', 'total years of experience'],
     q: /^(?:how many |total |overall )?years of (?:professional |relevant |work )?experience\??\s*\*?$/i,
@@ -8478,6 +8697,8 @@ function screeningValue(f, info) {
   if (!value) return null;
   if (f.options.length) {
     const m = matchOption(f, value);
+    if (!m && f.more)
+      return { value, exact: false, note: 'Matched ' + label + ' (' + value + '); it is searched on the website. Review and approve.' };
     if (!m) return null;
     return {
       value: m.value,
@@ -8787,6 +9008,8 @@ function normalizeAnswer(a, f) {
       f.options.find((o) => o.value === v) ||
       f.options.find((o) => o.label.trim().toLowerCase() === lc) ||
       (near.length === 1 ? near[0] : null);
+    if (!match && f.more)
+      return { value: v, note: 'Not among the first options of the website; it is searched there when you fill. Please check it.' };
     if (!match) return { value: '', note: 'AI suggested ' + v + '; choose an available option manually.' };
     v = match.value;
   }
@@ -9001,7 +9224,13 @@ async function generate(auto = false, signal, retryOnly = false, autoRetried = f
       id: String(i),
       question: f.question,
       type: f.type,
-      options: f.options.length > 200 ? [] : f.options,
+      options: f.options.length > 200 ? [] : f.more ? f.options.slice(0, 10) : f.options,
+      ...(f.more
+        ? {
+            moreOptions:
+              'These options are only the first of a much longer list that the website searches. Answer with the full official name from the profile, also when it is not among them. If the profile does not state it, leave the value empty.',
+          }
+        : {}),
       maxLength: f.maxLength,
       ...(f.maxLength && f.maxLength <= 300 && !f.options.length
         ? {

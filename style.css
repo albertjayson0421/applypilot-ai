@@ -223,3 +223,6 @@ textarea:focus,input:not([type=checkbox]):focus,select:focus{box-shadow:0 0 0 3p
 .caught-description{border-radius:10px}
 input[type=file]::file-selector-button{font:600 11.5px/1.2 inherit;margin-right:10px;padding:6px 11px;border:1px solid var(--line);border-radius:9px;background:var(--raised);color:var(--text);cursor:pointer}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation-duration:.01s!important}button:hover:not(:disabled){transform:none}}
+.suggestions{display:flex;flex-direction:column;gap:4px;margin:2px 0 8px}
+.suggestions small{color:var(--muted)}
+.suggestions button{margin:0;padding:6px 10px;text-align:left;font-weight:400}
