@@ -860,3 +860,14 @@ For two reports: on a Greenhouse form only the first 100 schools could be chosen
 - Scan: the button of an upload ("Browser a file", "Datei auswählen") is no longer taken for its question. The text above it is, so a CV box is known as one and gets the resume.
 - "Where are you currently located?" is answered from the location in the Profile, without AI.
 - A question with several choices, such as "What roles are you interested in?", is no longer called sensitive in its note.
+
+### v0.5.54
+
+For a report from Cloud Employee (Webflow with Choices.js): "What roles are you interested in?" was called filled, but the box on the website stayed empty. Only the hidden list behind the box was changed, and the box never looks at it.
+
+- Fill: in lists for several choices drawn by Choices.js, Tom Select or Selectize, the choices are picked and removed in the visible box, as a person does it. Chosen and Select2 are told about the change, and then checked the same way.
+- Fill: "Filled successfully" is said only when the visible box shows exactly the chosen answers. Otherwise the card names what is missing.
+- Scan: what counts as chosen already is what the visible box shows, not the hidden list.
+- Scan: such a question is listed once. With Tom Select and Select2 it was listed twice. With Choices.js up to version 10 it had no options.
+- Fill: the answers keep their rows when a website changes the order of its list after a choice.
+- Fill: a number that the website writes with its own spaces ("+63 917 123 4567") is no longer reported as "Check validation".

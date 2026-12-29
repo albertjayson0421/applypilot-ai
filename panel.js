@@ -1581,6 +1581,44 @@ async function pageAgent(mode, ...agentArgs) {
       }
     return [...new Set(found)];
   };
+  // A list for several choices that a library draws anew in front of the hidden <select> (Choices.js, Tom Select, Selectize, Chosen,
+  // Select2). Most of them keep their own record and never look at the <select> again: only what the drawn box shows is chosen.
+  const drawnList = (sel) => {
+    const LIBS = '.choices,.ts-wrapper,.selectize-control,.chosen-container,[class*=select2-container]';
+    return [sel.closest(LIBS), sel.nextElementSibling].find((x) => x && x !== sel && x.matches(LIBS) && x.getClientRects().length) || null;
+  };
+  const CROSS = 'button,.remove,[class*=remove],[class*=choice-close]';
+  const drawnChoices = (w) =>
+    [
+      ...w.querySelectorAll(
+        '.choices__list--multiple .choices__item,.ts-control>.item,.selectize-input>.item,.search-choice,.select2-selection__choice',
+      ),
+    ].map((chip) => {
+      const c = chip.cloneNode(true);
+      c.querySelectorAll(CROSS).forEach((x) => x.remove());
+      return { chip, text: c.textContent.replace(/\s+/g, ' ').trim() };
+    });
+  // The rows of a list for several choices, always in the order they were first seen in: an answer names them by number. Tom Select moves
+  // the chosen ones to the end of the <select>, Choices.js up to version 10 leaves only those in it. `valid`: tells a row from a prompt.
+  const listRows = (sel, valid) => {
+    const text = (x) =>
+        String(x || '')
+          .replace(/\s+/g, ' ')
+          .trim(),
+      own = [...sel.options].filter(valid).map((o) => text(o.text)),
+      w = drawnList(sel);
+    if (!w) return own;
+    const known = (globalThis.__applypilotRows ||= new WeakMap()),
+      drawn = [...w.querySelectorAll('.choices__list--dropdown [data-choice-selectable]')].map((x) => text(x.textContent));
+    const now = [...own];
+    for (const t of [...drawnChoices(w).map((x) => x.text), ...drawn]) if (t && !now.includes(t)) now.push(t);
+    const was = known.get(sel) || [];
+    // Rows that a search hides for a moment are kept; other rows make it another list.
+    const rows =
+      was.length && now.every((t) => was.includes(t)) && (w.matches('.choices') || was.every((t) => now.includes(t))) ? was : now;
+    known.set(sel, rows);
+    return rows;
+  };
   // Some lists mark only a few rows as options and leave the others as plain "option" elements beside them. They are looked for inside
   // the popup only: an ancestor that also holds the dropdown itself is the form.
   const moreRows = (e, roots, found) =>
@@ -2958,7 +2996,7 @@ async function pageAgent(mode, ...agentArgs) {
       const enh = el.tagName === 'SELECT' ? enhanced.get(el) : null;
       if (enh && ariaWidget(enh) && !el.multiple) continue;
       const host = enh ? null : sourceOf(el);
-      if (host && !ariaWidget(enhanced.get(host))) continue;
+      if (host && (host.multiple || !ariaWidget(enhanced.get(host)))) continue;
       if (['radio', 'checkbox'].includes(el.type) && getComputedStyle(el.labels?.[0] || el).visibility === 'hidden') continue;
       if (
         el.closest('.ashby-application-form-input-yesno') ||
@@ -3794,7 +3832,7 @@ async function pageAgent(mode, ...agentArgs) {
           e.matches('input,select,textarea') ||
           e.querySelector('select,input:not([type=hidden]),textarea') ||
           siteLanguage(e) ||
-          (sourceOf(e) && !ariaWidget(enhanced.get(sourceOf(e))))
+          (sourceOf(e) && (sourceOf(e).multiple || !ariaWidget(enhanced.get(sourceOf(e)))))
         )
           continue;
         const shown = noArrow(clean(e.getAttribute('aria-valuetext') || e.innerText || e.textContent)).replace(/^(.+?)(?: \1)+$/, '$1');
@@ -4474,18 +4512,17 @@ async function pageAgent(mode, ...agentArgs) {
       const e = document.querySelector('[data-applypilot="' + f.id + '-0"]');
       if (!e || e.tagName !== 'SELECT') continue;
       // The site may still be loading the list: give it a moment (3 seconds at most for the whole scan).
-      for (; !Array.from(e.options).some(validOption) && lateWait < 30; lateWait++) await new Promise((r) => setTimeout(r, 100));
-      const opts = Array.from(e.options).filter(validOption);
-      if (!opts.length) continue;
+      for (; !listRows(e, validOption).length && lateWait < 30; lateWait++) await new Promise((r) => setTimeout(r, 100));
+      const rows = listRows(e, validOption);
+      if (!rows.length) continue;
       f.type = 'checkbox-group';
-      f.options = opts.map((o, i) => ({
-        value: String(i),
-        label: String(o.text || '')
-          .replace(/\s+/g, ' ')
-          .trim(),
-      }));
-      f.existing = opts.some((o) => o.selected);
-      f.existingValue = JSON.stringify(opts.flatMap((o, i) => (o.selected ? [String(i)] : [])));
+      f.options = rows.map((label, i) => ({ value: String(i), label }));
+      const w = drawnList(e),
+        shown = w && drawnChoices(w).map((x) => x.text),
+        opts = Array.from(e.options).filter(validOption);
+      const on = rows.flatMap((t, i) => ((shown ? shown.includes(t) : opts[i].selected) ? [String(i)] : []));
+      f.existing = on.length > 0;
+      f.existingValue = JSON.stringify(on);
       f.manual = true;
     }
     // The box of each card, for fillPage: its label can change while the form is filled. The scans during a fill leave this as it is.
@@ -5480,20 +5517,112 @@ async function pageAgent(mode, ...agentArgs) {
       if (!x.isConnected) await refresh();
       return radioOn(locate(a.id)[Number(a.value)]) ? 'Filled' : 'Radio state not verified';
     }
+    // A list for several choices drawn by a library: chosen and removed in the box itself, the way a person does it. Filled means that the
+    // box shows exactly the wanted choices.
+    async function chooseInBox(w, want) {
+      const names = () => drawnChoices(w).map((x) => x.text),
+        until = async (test, tries) => {
+          for (let i = 0; i < tries; i++) {
+            const r = test();
+            if (r || globalThis.__applypilotStop) return r;
+            await wait(50);
+          }
+          return test();
+        };
+      const input = w.querySelector('input:not([type=hidden])'),
+        control = w.querySelector('.choices__inner,.ts-control,.selectize-input,.chosen-choices,.select2-selection') || w,
+        trigger = w.matches('[role=combobox]') ? w : w.querySelector('[role=combobox]') || input || control,
+        before = new Set(popupsShown()),
+        focus = document.activeElement;
+      const rows = () =>
+        [
+          ...w.querySelectorAll('.choices__list--dropdown [data-choice],.chosen-results li'),
+          ...[w, ...(w.matches('.ts-wrapper,.selectize-control') ? [document] : [])].flatMap((r) => [
+            ...r.querySelectorAll('.ts-dropdown [data-selectable],.selectize-dropdown [data-selectable]'),
+          ]),
+          ...(w.matches('[class*=select2-container]') ? document.querySelectorAll('.select2-results__option') : []),
+        ].filter((o) => onScreen(o) && !offRow(o));
+      const row = (t) => rows().find((o) => o.textContent.replace(/\s+/g, ' ').trim() === t);
+      const type = (v) => {
+        if (!input || input.readOnly) return;
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, v);
+        for (const name of ['input', 'keyup'])
+          input.dispatchEvent(
+            name === 'input' ? new Event(name, { bubbles: true, composed: true }) : new KeyboardEvent(name, { bubbles: true }),
+          );
+      };
+      let failed = '';
+      for (const { chip, text } of drawnChoices(w)) {
+        if (want.includes(text) || !names().includes(text)) continue;
+        const now = drawnChoices(w).find((x) => x.text === text)?.chip || chip,
+          cross = now.querySelector(CROSS);
+        press(neverSubmits(cross || now));
+        if (!cross && input)
+          for (const ty of ['keydown', 'keyup'])
+            input.dispatchEvent(
+              new KeyboardEvent(ty, { key: 'Backspace', code: 'Backspace', keyCode: 8, bubbles: true, cancelable: true }),
+            );
+        if (!(await until(() => !names().includes(text), 20)))
+          failed ||= '"' + text + '" could not be removed from the box; remove it on the website';
+      }
+      for (const t of want) {
+        if (globalThis.__applypilotStop) break;
+        if (names().includes(t)) continue;
+        if (!rows().length) {
+          input?.focus({ preventScroll: true });
+          if (!(await until(() => rows().length, 3))) press(control);
+        }
+        let o = await until(() => row(t), 16),
+          typed = false;
+        // A long list draws only its first rows until something is typed.
+        if (!o) {
+          typed = true;
+          type(t);
+          o = await until(() => row(t), 60);
+        }
+        if (o) press(o);
+        const taken = !!o && (await until(() => names().includes(t), 20));
+        if (typed && !taken) type('');
+        if (!taken) failed ||= '"' + t + '" could not be chosen in the box; choose it on the website';
+      }
+      await closeDropdown(() => trigger, { before, control, rows: () => rows().length > 0, always: true });
+      input?.blur();
+      if (focus?.isConnected && focus !== input && focus !== document.body) focus.focus({ preventScroll: true });
+      const end = names();
+      return want.every((t) => end.includes(t)) && end.every((t) => want.includes(t))
+        ? 'Filled'
+        : failed || 'The box on the website shows other choices; check them there';
+    }
     // A list of checkboxes under one question: set exactly the wanted ticks.
     async function fillCheckboxGroup(a, e, els) {
       const wanted = JSON.parse(a.value);
       // A multi-select list: select exactly the ticked options and tell the site (its widget redraws from the change event).
       if (e.tagName === 'SELECT') {
-        const opts = Array.from(e.options).filter(validOption);
-        if (!e.multiple || !Array.isArray(wanted) || wanted.some((v) => !/^\d+$/.test(v) || !opts[Number(v)]))
+        const opts = Array.from(e.options).filter(validOption),
+          rows = listRows(e, validOption);
+        if (!e.multiple || !Array.isArray(wanted) || wanted.some((v) => !/^\d+$/.test(v) || !rows[Number(v)]))
           return 'Invalid list choices';
+        const text = (t) =>
+            String(t || '')
+              .replace(/\s+/g, ' ')
+              .trim(),
+          want = wanted.map((v) => rows[Number(v)]),
+          w = drawnList(e);
+        if (w?.matches('.choices,.ts-wrapper,.selectize-control')) return await chooseInBox(w, want);
+        const other = w || widgetOf(e),
+          before = text(other?.innerText);
         opts.forEach((o, i) => {
           o.selected = wanted.includes(String(i));
         });
-        for (const name of ['input', 'change']) e.dispatchEvent(new Event(name, { bubbles: true, composed: true }));
+        for (const name of ['input', 'change', 'chosen:updated']) e.dispatchEvent(new Event(name, { bubbles: true, composed: true }));
         await wait(200);
-        return opts.every((o, i) => o.isConnected && o.selected === wanted.includes(String(i))) ? 'Filled' : 'List selection not verified';
+        if (w) return await chooseInBox(w, want);
+        if (!opts.every((o, i) => o.isConnected && o.selected === wanted.includes(String(i)))) return 'List selection not verified';
+        // A box of a library that is not known here must show something of it.
+        const now = text(other?.innerText);
+        return other?.isConnected && !e.getClientRects().length && want.length && now === before && !want.some((t) => now.includes(t))
+          ? 'The box on the website does not show these choices; choose them there'
+          : 'Filled';
       }
       if (!Array.isArray(wanted) || wanted.some((v) => !/^\d+$/.test(v) || !els[Number(v)])) return 'Invalid checkbox choices';
       let ordered = els
@@ -6070,7 +6199,11 @@ async function pageAgent(mode, ...agentArgs) {
       return e &&
         (e.tagName === 'SELECT'
           ? validOption(e.selectedOptions[0]) && optionKey(e.selectedOptions[0]) === a.value
-          : (e.isContentEditable ? e.textContent : e.value) === a.value)
+          : (e.isContentEditable ? e.textContent : e.value) === a.value ||
+            // The same number with the site's own spaces: "+639171234567" → "+63 917 123 4567".
+            (e.tagName === 'INPUT' &&
+              [e.value, a.value].every((v) => /^\s*\+?[\d\s().-]{6,}$/.test(v)) &&
+              e.value.replace(/[^\d+]/g, '') === a.value.replace(/[^\d+]/g, '')))
         ? accepted()
         : 'Check validation';
     }
